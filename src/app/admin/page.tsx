@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { getDashboard, setAcceptingOrders } from "@/services/admin/settings";
+import { exportTodaySales } from "@/services/admin/reports";
 import { formatPaise } from "@/lib/money";
 import { orderLabel } from "@/config/site";
 import { formatTime, isOpenNow, istHour, istTime } from "@/lib/time";
@@ -15,6 +16,14 @@ export default function Dashboard() {
   const { name } = useTeam();
   const { run, busy } = useAction();
   const switching = busy === "orders";
+  const exporting = busy === "export";
+
+  function downloadSales() {
+    void run("export", exportTodaySales, {
+      success: (n) => (n === 0 ? "No orders today yet. Empty sheet downloaded." : `Excel downloaded: ${n} order${n === 1 ? "" : "s"}`),
+      failure: "Couldn't make the Excel file. Check internet and try again.",
+    });
+  }
 
   const { data, error, loading, reload, setData } = useAsync(getDashboard);
 
@@ -71,6 +80,22 @@ export default function Dashboard() {
         <Tile href="/admin/orders?range=today" hue="home" icon="rupee" value={formatPaise(data.todaySales)} title="Sales today" note="Without cancelled" />
         <Tile href="/admin/products?filter=low" hue="danger" icon="alert" value={String(data.lowStock)} title="Low stock" note={`${s.low_stock_threshold} or fewer left`} />
       </div>
+
+      {/* One tap: today's sales as an Excel file */}
+      <button
+        type="button"
+        onClick={downloadSales}
+        disabled={exporting}
+        className="flex w-full items-center gap-3 rounded-2xl bg-emerald-600 p-4 text-left text-white ring-1 ring-emerald-700 hover:bg-emerald-700 disabled:opacity-70"
+      >
+        <span className="flex size-11 shrink-0 items-center justify-center rounded-full bg-white/15">
+          <Icon name="download" className="size-6" strokeWidth={2.4} />
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block text-[17px] font-extrabold">{exporting ? "Making Excel file…" : "Download today's sales"}</span>
+          <span className="block text-[13px] text-white/80">Excel sheet: summary, every order, items sold</span>
+        </span>
+      </button>
 
       <section>
         <h2 className="mb-2 text-[17px] font-bold">Quick actions</h2>
