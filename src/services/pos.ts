@@ -4,7 +4,6 @@ import { supabase } from "@/services/supabase/browser";
 import { AppError, unwrap } from "@/lib/errors";
 import { idbGet, idbSet } from "@/lib/idb";
 import { readJson, write } from "@/lib/browser-storage";
-import { istDayStartISO } from "@/lib/time";
 import { chunk, type ImportRow } from "@/lib/pos-import";
 import { billBreakup, mergeItems, type BillLine, type PaymentMode, type PosItem } from "@/lib/pos";
 import type { PrintBill, PrintShop } from "@/lib/receipt";
@@ -243,14 +242,23 @@ export async function discardPending(key: string) {
   await setPending((await pendingBills()).filter((x) => x.key !== key));
 }
 
-const BILL_SELECT = "*, items:pos_bill_items(*)";
-
-export async function listBills(dayStartISO = istDayStartISO(0), dayEndISO?: string): Promise<BillRow[]> {
-  let q = supabase().from("pos_bills").select(BILL_SELECT).gte("billed_at", dayStartISO).order("billed_at", { ascending: false }).limit(500);
-  if (dayEndISO) q = q.lt("billed_at", dayEndISO);
-  const rows = unwrap(await q, "Couldn't load bills.") as BillRow[];
-  for (const b of rows) b.items.sort((a, c) => a.id - c.id);
+/** Bills of a day (India time), newest first. Staff: today only. */
+export async function listBills(day?: string): Promise<BillRow[]> {
+  const rows = (unwrap(await supabase().rpc("pos_list_bills", { p_day: day ?? null }), "Couldn't load bills.") ?? []) as BillRow[];
+  for (const b of rows) (b.items ?? []).sort((a, c) => a.id - c.id);
   return rows;
+}
+
+export type CustomerHint = { name: string | null; bills: number; total_paise: number; last_at: string | null };
+
+/** Name last used with this mobile number (counter bills, then website orders). Never throws. */
+export async function findCustomer(phone: string): Promise<CustomerHint | null> {
+  try {
+    const res = await supabase().rpc("pos_customer_by_phone", { p_phone: phone });
+    return res.error ? null : ((res.data as CustomerHint | null) ?? null);
+  } catch {
+    return null;
+  }
 }
 
 export async function cancelBill(id: string, reason: string): Promise<BillRow> {

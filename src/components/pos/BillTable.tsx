@@ -53,16 +53,54 @@ export function BillTable({ lines, onQty, onRate, onRemove, flashKey }: Props) {
 
   if (!lines.length) {
     return (
-      <div className="flex flex-1 flex-col items-center justify-center rounded-2xl border-2 border-dashed border-line bg-white/60 p-8 text-center text-muted">
-        <Icon name="search" className="size-10" />
+      <div className="flex flex-col items-center justify-center rounded-2xl border-2 border-dashed border-line bg-white/60 p-5 text-center text-muted lg:flex-1 lg:p-8">
+        <Icon name="search" className="size-8 lg:size-10" />
         <p className="mt-2 text-[17px] font-bold text-ink">Scan or search an item to start the bill</p>
-        <p className="mt-1 text-[14px]">F2 search · F6 cash · F7 UPI · F8 card · F9 save · F10 save &amp; print · +/− change last qty</p>
+        <p className="mt-1 hidden text-[14px] lg:block">F2 search · F6 cash · F7 UPI · F8 card · F9 save · F10 save &amp; print · +/− change last qty</p>
       </div>
     );
   }
 
+  const meta = (l: BillLine) =>
+    [l.label !== "1 pc" ? l.label : null, l.variantId ? null : "Loose item", l.gst ? `GST ${l.gst}%` : null, l.mrp ? `MRP ${formatPaise(l.mrp)}` : null, l.listPrice != null && l.unit !== l.listPrice ? `List ${formatPaise(l.listPrice)}` : null]
+      .filter(Boolean)
+      .join(" · ");
+
   return (
-    <div className="min-h-0 flex-1 overflow-auto rounded-2xl bg-white ring-1 ring-line">
+    <>
+    {/* Phone: one card per item, newest at the bottom */}
+    <ul className="space-y-2 md:hidden" aria-label="Items in this bill">
+      {lines.map((l, i) => (
+        <li key={l.key} className={`rounded-2xl p-3 ring-1 transition ${l.key === flashKey ? "bg-haldi-100 ring-haldi-400" : "bg-white ring-line"}`}>
+          <div className="flex items-start gap-2">
+            <span className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full bg-page text-[12px] font-bold text-muted">{i + 1}</span>
+            <div className="min-w-0 flex-1">
+              <p className="font-bold leading-tight">{l.name}</p>
+              <p className="text-[12.5px] text-muted">{meta(l)}</p>
+            </div>
+            <button type="button" onClick={() => onRemove(l.key)} className="-m-1 flex size-9 shrink-0 items-center justify-center rounded-lg text-rose-600 hover:bg-rose-50" aria-label={`Remove ${l.name}`}>
+              <Icon name="x" className="size-5" strokeWidth={2.6} />
+            </button>
+          </div>
+          <div className="mt-2 flex items-center gap-2">
+            <span className="text-[13px] text-muted">₹</span>
+            <NumBox money value={l.unit} onSave={(v) => onRate(l.key, v)} label={`Rate for ${l.name}`} className="w-20" />
+            <span className="text-muted">×</span>
+            <button type="button" onClick={() => onQty(l.key, l.qty - 1)} disabled={l.qty <= 1} className="flex size-10 items-center justify-center rounded-lg bg-page disabled:opacity-40" aria-label="One less">
+              <Icon name="minus" className="size-4" strokeWidth={3} />
+            </button>
+            <NumBox value={l.qty} onSave={(v) => onQty(l.key, v)} label={`Quantity of ${l.name}`} className="w-12 text-center" />
+            <button type="button" onClick={() => onQty(l.key, l.qty + 1)} className="flex size-10 items-center justify-center rounded-lg bg-page" aria-label="One more">
+              <Icon name="plus" className="size-4" strokeWidth={3} />
+            </button>
+            <span className="ml-auto text-[17px] font-extrabold">{formatPaise(l.unit * l.qty)}</span>
+          </div>
+        </li>
+      ))}
+    </ul>
+
+    {/* Computer: table */}
+    <div className="hidden min-h-0 flex-1 overflow-auto rounded-2xl bg-white ring-1 ring-line md:block">
       <table className="w-full text-[15px]">
         <thead className="sticky top-0 z-10 bg-page text-[12.5px] uppercase tracking-wide text-muted">
           <tr>
@@ -81,11 +119,7 @@ export function BillTable({ lines, onQty, onRate, onRemove, flashKey }: Props) {
               <td className="px-2 py-1.5 text-muted">{i + 1}</td>
               <td className="px-2 py-1.5">
                 <span className="block font-bold leading-tight">{l.name}</span>
-                <span className="block text-[12.5px] text-muted">
-                  {[l.label !== "1 pc" ? l.label : null, l.variantId ? null : "Loose item", l.gst ? `GST ${l.gst}%` : null, l.listPrice != null && l.unit !== l.listPrice ? `List ${formatPaise(l.listPrice)}` : null]
-                    .filter(Boolean)
-                    .join(" · ")}
-                </span>
+                <span className="block text-[12.5px] text-muted">{meta({ ...l, mrp: null })}</span>
               </td>
               <td className="hidden px-2 py-1.5 text-right text-muted md:table-cell">{l.mrp ? formatPaise(l.mrp) : "—"}</td>
               <td className="px-2 py-1.5 text-right">
@@ -112,7 +146,8 @@ export function BillTable({ lines, onQty, onRate, onRemove, flashKey }: Props) {
           ))}
         </tbody>
       </table>
-      <div ref={end} />
     </div>
+    <div ref={end} />
+    </>
   );
 }

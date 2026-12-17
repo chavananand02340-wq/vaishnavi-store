@@ -10,6 +10,12 @@ import { istTime } from "@/lib/time";
 import { billLabel } from "@/lib/pos";
 import { cancelBill, daySummary, discardPending, listBills, retryAsLoose, type BillRow, type DraftBill } from "@/services/pos";
 
+const PAY: Record<string, { label: string; cls: string }> = {
+  cash: { label: "CASH", cls: "bg-emerald-100 text-emerald-900" },
+  upi: { label: "UPI", cls: "bg-violet-100 text-violet-900" },
+  card: { label: "CARD", cls: "bg-sky-100 text-sky-900" },
+};
+
 type Props = {
   isOwner: boolean;
   pending: DraftBill[];
@@ -99,7 +105,7 @@ export function TodayBills({ isOwner, pending, onClose, onReprint, onReprintDraf
             <>
               <section className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                 {[
-                  ["Total", data.sum.total_paise, `${data.sum.bills} bills`],
+                  ["Total", data.sum.total_paise, `${data.sum.bills} bill${data.sum.bills === 1 ? "" : "s"}`],
                   ["Cash", data.sum.cash_paise, "in drawer"],
                   ["UPI", data.sum.upi_paise, ""],
                   ["Card", data.sum.card_paise, ""],
@@ -114,48 +120,71 @@ export function TodayBills({ isOwner, pending, onClose, onReprint, onReprintDraf
               {data.sum.cancelled > 0 && <p className="text-[13px] text-muted">{data.sum.cancelled} cancelled bill(s) not counted.</p>}
 
               <ul className="space-y-2">
-                {data.bills.map((b) => (
-                  <li key={b.id} className={`rounded-2xl bg-white ring-1 ring-line ${b.status === "cancelled" ? "opacity-60" : ""}`}>
-                    <button type="button" onClick={() => setOpen(open === b.id ? null : b.id)} className="flex w-full items-center gap-3 px-3 py-2.5 text-left" aria-expanded={open === b.id}>
-                      <span className="w-16 font-bold">{billLabel(b.bill_no)}</span>
-                      <span className="w-16 text-[14px] text-muted">{istTime(b.billed_at)}</span>
-                      <span className="flex-1 truncate text-[14px] text-muted">
-                        {b.payment_mode.toUpperCase()} · {b.item_count} pcs{b.customer_name ? ` · ${b.customer_name}` : ""}
-                        {b.status === "cancelled" ? " · CANCELLED" : ""}
-                        {b.offline ? " · offline" : ""}
-                      </span>
-                      <span className={`font-extrabold ${b.status === "cancelled" ? "line-through" : ""}`}>{formatPaise(b.total_paise)}</span>
-                    </button>
-                    {open === b.id && (
-                      <div className="border-t border-line px-3 py-2.5">
-                        <ul className="space-y-0.5 text-[14px]">
-                          {b.items.map((i) => (
-                            <li key={i.id} className="flex gap-2">
-                              <span className="flex-1">
-                                {i.product_name} {i.variant_label && i.variant_label !== "1 pc" ? <span className="text-muted">{i.variant_label}</span> : null}
-                              </span>
-                              <span className="text-muted">
-                                {i.qty} × {formatPaise(i.unit_price_paise)}
-                              </span>
-                              <span className="w-20 text-right font-semibold">{formatPaise(i.line_total_paise)}</span>
-                            </li>
-                          ))}
-                        </ul>
-                        {b.cancel_reason && <p className="mt-1 text-[13px] text-rose-700">Reason: {b.cancel_reason}</p>}
-                        <div className="mt-2 flex gap-2">
-                          <button type="button" className="btn-plain min-h-10 flex-1" onClick={() => onReprint(b)}>
-                            <Icon name="doc" /> Reprint
-                          </button>
-                          {isOwner && b.status === "done" && (
-                            <button type="button" className="btn-danger min-h-10 flex-1" disabled={busy != null} onClick={() => void cancel(b)}>
-                              <Icon name="x" /> Cancel bill
+                {data.bills.map((b) => {
+                  const isOpen = open === b.id;
+                  const pay = PAY[b.payment_mode] ?? PAY.cash;
+                  return (
+                    <li key={b.id} className={`overflow-hidden rounded-2xl bg-white ring-1 ${isOpen ? "ring-brand-200" : "ring-line"} ${b.status === "cancelled" ? "opacity-70" : ""}`}>
+                      <button type="button" onClick={() => setOpen(isOpen ? null : b.id)} className="flex w-full items-center gap-3 px-3 py-2.5 text-left" aria-expanded={isOpen}>
+                        <span className="min-w-0 flex-1">
+                          <span className="flex items-center gap-2">
+                            <span className="font-bold">{billLabel(b.bill_no)}</span>
+                            <span className={`rounded-md px-1.5 py-0.5 text-[11.5px] font-extrabold ${pay.cls}`}>{pay.label}</span>
+                            {b.status === "cancelled" && <span className="rounded-md bg-rose-100 px-1.5 py-0.5 text-[11.5px] font-extrabold text-rose-800">CANCELLED</span>}
+                            <span className="text-[13px] text-muted">{istTime(b.billed_at)}</span>
+                          </span>
+                          <span className="block truncate text-[13.5px] text-muted">
+                            {b.customer_name || b.phone ? [b.customer_name, b.phone].filter(Boolean).join(" · ") : `${b.item_count} pcs`}
+                          </span>
+                        </span>
+                        <span className={`text-[16px] font-extrabold ${b.status === "cancelled" ? "line-through" : ""}`}>{formatPaise(b.total_paise)}</span>
+                        <Icon name="right" className={`size-4 shrink-0 text-muted transition ${isOpen ? "rotate-90" : ""}`} />
+                      </button>
+                      {isOpen && (
+                        <div className="border-t border-line bg-page/50 px-3 py-3">
+                          <dl className="mb-2 grid grid-cols-2 gap-x-3 gap-y-1 text-[13.5px]">
+                            <dt className="text-muted">Customer</dt>
+                            <dd className="text-right font-semibold">{b.customer_name || "—"}</dd>
+                            <dt className="text-muted">Mobile</dt>
+                            <dd className="text-right font-semibold">{b.phone ? <a className="underline" href={`tel:${b.phone}`}>{b.phone}</a> : "—"}</dd>
+                            <dt className="text-muted">Payment</dt>
+                            <dd className="text-right font-semibold">{pay.label}</dd>
+                          </dl>
+                          <ul className="divide-y divide-line rounded-xl bg-white text-[14px] ring-1 ring-line">
+                            {b.items.map((i) => (
+                              <li key={i.id} className="flex items-start gap-2 px-2.5 py-1.5">
+                                <span className="min-w-0 flex-1">
+                                  <span className="block font-semibold leading-tight">{i.product_name}</span>
+                                  <span className="block text-[12.5px] text-muted">
+                                    {[i.variant_label && i.variant_label !== "1 pc" ? i.variant_label : null, `${i.qty} × ${formatPaise(i.unit_price_paise)}`].filter(Boolean).join(" · ")}
+                                  </span>
+                                </span>
+                                <span className="font-bold">{formatPaise(i.line_total_paise)}</span>
+                              </li>
+                            ))}
+                          </ul>
+                          <div className="mt-2 space-y-0.5 text-[13.5px]">
+                            <p className="flex justify-between"><span className="text-muted">Items ({b.item_count} pcs)</span><span>{formatPaise(b.subtotal_paise)}</span></p>
+                            {b.discount_paise > 0 && <p className="flex justify-between"><span className="text-muted">Discount</span><span>−{formatPaise(b.discount_paise)}</span></p>}
+                            {b.round_off_paise !== 0 && <p className="flex justify-between"><span className="text-muted">Round off</span><span>{b.round_off_paise > 0 ? "+" : "−"}{formatPaise(Math.abs(b.round_off_paise))}</span></p>}
+                            <p className="flex justify-between text-[16px] font-extrabold"><span>Total</span><span>{formatPaise(b.total_paise)}</span></p>
+                          </div>
+                          {b.cancel_reason && <p className="mt-1 text-[13px] text-rose-700">Cancel reason: {b.cancel_reason}</p>}
+                          <div className="mt-3 flex gap-2">
+                            <button type="button" className="btn-plain min-h-10 flex-1" onClick={() => onReprint(b)}>
+                              <Icon name="doc" /> Reprint
                             </button>
-                          )}
+                            {isOwner && b.status === "done" && (
+                              <button type="button" className="btn-danger min-h-10 flex-1" disabled={busy != null} onClick={() => void cancel(b)}>
+                                <Icon name="x" /> Cancel bill
+                              </button>
+                            )}
+                          </div>
                         </div>
-                      </div>
-                    )}
-                  </li>
-                ))}
+                      )}
+                    </li>
+                  );
+                })}
                 {!data.bills.length && <li className="py-6 text-center text-muted">No counter bills yet today.</li>}
               </ul>
             </>

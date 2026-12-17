@@ -144,6 +144,13 @@ select pg_temp.check(pg_temp.fails('insert into public.pos_bills (idempotency_ke
 select pg_temp.check(pg_temp.fails($$select public.pos_cancel_bill((select id from public.pos_bills limit 1), 'x')$$),
   'staff cannot cancel a bill');
 select pg_temp.check((select count(*) from public.pos_bills) = 3, 'staff sees today''s bills');
+select pg_temp.check(jsonb_array_length(public.pos_list_bills()) = 3
+  and (public.pos_list_bills() -> 0 ->> 'bill_no')::int = 3
+  and jsonb_array_length(public.pos_list_bills() -> 1 -> 'items') = 2,
+  'bill list: newest first, with items');
+select pg_temp.check(pg_temp.fails($$select public.pos_list_bills(current_date - 3)$$), 'staff cannot list other days');
+select pg_temp.check(public.pos_customer_by_phone('98765 43210') ->> 'name' = 'Ravi', 'mobile number finds the customer name');
+select pg_temp.check(public.pos_customer_by_phone('9000000000') is null, 'unknown number: no name');
 select pg_temp.check(
   (select (s ->> 'bills')::int = 3 and (s ->> 'total_paise')::int = 10600 + 41400 + 1000
       and (s ->> 'upi_paise')::int = 41400
