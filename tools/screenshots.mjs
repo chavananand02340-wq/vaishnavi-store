@@ -99,6 +99,22 @@ await dl.waitForTimeout(1200);
 await dl.screenshot({ path: `${OUT}/d01-dashboard.png`, fullPage: true });
 await shoot(desk, "d02-live-orders", "/staff", { wait: 1500 });
 await shoot(desk, "d03-store-home", "/", { full: false });
+// Counter billing: scan two items, search one by name, apply a discount.
+await shoot(desk, "d04-pos-bill", "/pos", {
+  full: false,
+  wait: 600,
+  before: async (p) => {
+    const box = p.locator("input[aria-label^='Scan']");
+    await box.waitFor({ timeout: 10000 }).catch(() => errors.push("POS search box missing"));
+    for (const q of ["8901000000000", "8901000000000", "2*toor"]) {
+      await box.fill(q).catch(() => {});
+      await p.waitForTimeout(150);
+      await box.press("Enter").catch(() => {});
+    }
+    await p.locator("label:has-text('Discount') input").fill("10").catch(() => {});
+  },
+});
+await shoot(desk, "d05-items-stock", "/admin/items", { wait: 1200 });
 
 // ---------- counter staff (phone) ----------
 const staff = await browser.newContext(phone);

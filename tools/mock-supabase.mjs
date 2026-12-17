@@ -96,6 +96,39 @@ const orders = [
   order(1007, "cancelled", 140, [[17, 0, 1]], { name: "Suresh Raut", reason: "Customer asked to cancel" }),
 ];
 
+
+// ---------- counter billing (POS) ----------
+const posItems = variants.map((v, k) => ({
+  id: v.id, pid: v.product.id, n: v.product.name, nl: v.product.name_local, l: v.label, b: String(8901000000000 + k * 17), c: String(1001 + k),
+  p: v.sale_price_paise ?? v.price_paise, m: v.mrp_paise, s: v.stock_qty, h: "1905", g: [0, 5, 12, 18][k % 4], w: true, t: iso(60),
+}));
+const posBills = [];
+function posBill(a) {
+  const lines = (a.p_items ?? []).map((e) => {
+    const it = posItems.find((x) => x.id === e.variant_id);
+    const unit = e.price_paise ?? it?.p ?? 0;
+    return { variant_id: it?.id ?? null, product_name: it?.n ?? e.name, variant_label: it?.l ?? null, hsn_code: it?.h ?? null, gst_rate: it?.g ?? e.gst_rate ?? 0, mrp_paise: it?.m ?? null, unit_price_paise: unit, qty: e.qty, line_total_paise: unit * e.qty };
+  });
+  const sub = lines.reduce((n, l) => n + l.line_total_paise, 0);
+  const disc = Math.min(a.p_discount_paise ?? 0, sub);
+  const after = sub - disc;
+  const round = Math.round(after / 100) * 100 - after;
+  const items = lines.map((l, i) => {
+    const share = sub ? Math.floor((disc * l.line_total_paise) / sub) : 0;
+    const net = l.line_total_paise - share;
+    const taxable = Math.round((net * 100) / (100 + l.gst_rate));
+    return { id: i + 1, ...l, discount_paise: share, taxable_paise: taxable, tax_paise: net - taxable };
+  });
+  const bill = {
+    id: uuid(`b${posBills.length}`), bill_no: 101 + posBills.length, idempotency_key: a.p_key, customer_name: a.p_customer_name, phone: a.p_phone, payment_mode: a.p_payment_mode,
+    item_count: lines.reduce((n, l) => n + l.qty, 0), subtotal_paise: sub, discount_paise: disc, round_off_paise: round, total_paise: after + round,
+    taxable_paise: items.reduce((n, i) => n + i.taxable_paise, 0), tax_paise: items.reduce((n, i) => n + i.tax_paise, 0), status: "done", cancel_reason: null,
+    billed_at: a.p_billed_at ?? new Date().toISOString(), offline: false, items,
+  };
+  posBills.unshift(bill);
+  return bill;
+}
+
 // ---------- helpers ----------
 function svgFor(name, color) {
   const words = name.split(" ");
@@ -210,6 +243,25 @@ const server = http.createServer(async (req, res) => {
   // RPC
   if (path.startsWith("/rest/v1/rpc/")) {
     const fn = path.split("/").pop();
+    if (fn === "pos_catalog") return send(res, 200, { rows: json.p_since ? [] : posItems, server_time: new Date().toISOString() });
+    if (fn === "pos_create_bill") {
+      const dup = posBills.find((b) => b.idempotency_key === json.p_key);
+      return send(res, 200, { ok: true, duplicate: !!dup, bill: dup ?? posBill(json), short: [] });
+    }
+    if (fn === "pos_day_summary") {
+      const done = posBills.filter((b) => b.status === "done");
+      const sum = (f) => done.filter(f).reduce((n, b) => n + b.total_paise, 0);
+      return send(res, 200, { day: new Date().toISOString().slice(0, 10), bills: done.length, cancelled: 0, total_paise: sum(() => true), discount_paise: 0, tax_paise: 0,
+        cash_paise: sum((b) => b.payment_mode === "cash"), upi_paise: sum((b) => b.payment_mode === "upi"), card_paise: sum((b) => b.payment_mode === "card"), gst: [] });
+    }
+    if (fn === "pos_stock_report") {
+      const q = String(json.p_query ?? "").toLowerCase();
+      const rows = posItems.filter((i) => !q || i.n.toLowerCase().includes(q) || i.b === q || i.c === q)
+        .filter((i) => json.p_filter === "low" ? i.s > 0 && i.s <= 5 : json.p_filter === "out" ? i.s === 0 : true)
+        .map((i) => ({ id: i.id, product_id: i.pid, name: i.n, label: i.l, sku: i.c, barcode: i.b, stock_qty: i.s, price_paise: i.p, mrp_paise: i.m, purchase_price_paise: Math.round(i.p * 0.85), gst_rate: i.g, online: i.w, category: "Grocery" }));
+      return send(res, 200, { total: rows.length, low_at: 5, summary: { units: rows.reduce((n, r) => n + r.stock_qty, 0), value_at_cost_paise: rows.reduce((n, r) => n + r.stock_qty * r.purchase_price_paise, 0), value_at_sale_paise: rows.reduce((n, r) => n + r.stock_qty * r.price_paise, 0) }, rows: rows.slice(json.p_offset ?? 0, (json.p_offset ?? 0) + (json.p_limit ?? 50)) });
+    }
+    if (fn === "pos_import_items") return send(res, 200, { added: (json.p_rows ?? []).length, updated: 0, unchanged: 0, skipped: 0, errors: [] });
     if (fn === "quote_cart") return send(res, 200, quote(json.p_items ?? [], json.p_pincode, json.p_coupon));
     if (fn === "place_order") return send(res, 200, { ok: true, order_no: 1013, public_token: orders[0].public_token, duplicate: false, total_paise: quote(json.p_items ?? [], null).total_paise });
     if (fn === "search_products") {
@@ -248,6 +300,7 @@ const server = http.createServer(async (req, res) => {
         { id: 3, from_status: "confirmed", to_status: "confirmed", note: "Item unavailable: Masala Banana Chips (150 g) x1", created_at: iso(9) },
       ]; break;
       case "banners": rows = []; break;
+      case "pos_bills": rows = role ? posBills : []; break;
       case "coupons": rows = role === "owner" ? coupons : coupons.filter((c) => c.is_active && c.show_in_checkout); break;
       default: rows = [];
     }

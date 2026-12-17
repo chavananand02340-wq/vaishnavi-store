@@ -1,0 +1,186 @@
+"use client";
+
+import Link from "next/link";
+import { useEffect, useState } from "react";
+import { Card, ErrorBox, PageTitle, Spinner } from "@/components/admin/AdminUI";
+import { ItemImport } from "@/components/admin/ItemImport";
+import { Icon } from "@/components/ui/Icon";
+import { useAsync } from "@/hooks/useAsync";
+import { useAction } from "@/hooks/useAction";
+import { formatPaise } from "@/lib/money";
+import { setCountedStock, stockReport, type StockFilter, type StockRow } from "@/services/pos";
+
+const FILTERS: { id: StockFilter; label: string }[] = [
+  { id: "all", label: "All" },
+  { id: "low", label: "Low stock" },
+  { id: "out", label: "Out of stock" },
+  { id: "online", label: "On website" },
+  { id: "offline", label: "Counter only" },
+];
+const PAGE = 50;
+
+function StockCell({ row, onSaved }: { row: StockRow; onSaved: () => void }) {
+  const [v, setV] = useState(String(row.stock_qty));
+  const { run, busy } = useAction();
+  useEffect(() => setV(String(row.stock_qty)), [row.stock_qty]);
+  const changed = v !== String(row.stock_qty);
+  return (
+    <form
+      className="flex items-center justify-end gap-1"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void run("stock", () => setCountedStock(row.id, Number(v)), { success: `${row.name}: stock ${v}`, onSuccess: onSaved });
+      }}
+    >
+      <input aria-label={`Stock of ${row.name}`} className="h-9 w-20 rounded-lg border border-line px-2 text-right font-bold" inputMode="numeric" value={v} onChange={(e) => setV(e.target.value.replace(/\D/g, ""))} />
+      {changed && (
+        <button type="submit" disabled={busy != null} className="rounded-lg bg-brand-700 px-2 py-1.5 text-[13px] font-bold text-white">
+          Save
+        </button>
+      )}
+    </form>
+  );
+}
+
+/** Owner: every item with stock, rates and value; set counted stock; import from Trade Soft. */
+export default function ItemsPage() {
+  const [query, setQuery] = useState("");
+  const [q, setQ] = useState("");
+  const [filter, setFilter] = useState<StockFilter>("all");
+  const [offset, setOffset] = useState(0);
+  const [showImport, setShowImport] = useState(false);
+
+  useEffect(() => {
+    const t = setTimeout(() => {
+      setQ(query.trim());
+      setOffset(0);
+    }, 300);
+    return () => clearTimeout(t);
+  }, [query]);
+
+  const { data, error, loading, reload } = useAsync(() => stockReport(q, filter, offset, PAGE), [q, filter, offset]);
+
+  return (
+    <div className="space-y-4">
+      <PageTitle
+        title="Items & stock"
+        hue="products"
+        icon="box"
+        action={
+          <Link href="/pos" className="btn-brand min-h-10 px-3">
+            <Icon name="rupee" /> Billing
+          </Link>
+        }
+      />
+
+      {data && (
+        <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+          <Card>
+            <p className="text-[13px] font-semibold text-muted">Items {q || filter !== "all" ? "(filtered)" : ""}</p>
+            <p className="font-display text-[24px] font-extrabold">{data.total.toLocaleString("en-IN")}</p>
+          </Card>
+          <Card>
+            <p className="text-[13px] font-semibold text-muted">Units in stock</p>
+            <p className="font-display text-[24px] font-extrabold">{Number(data.summary.units).toLocaleString("en-IN")}</p>
+          </Card>
+          <Card>
+            <p className="text-[13px] font-semibold text-muted">Stock value (purchase)</p>
+            <p className="font-display text-[24px] font-extrabold">{formatPaise(Number(data.summary.value_at_cost_paise))}</p>
+          </Card>
+          <Card>
+            <p className="text-[13px] font-semibold text-muted">Stock value (sale)</p>
+            <p className="font-display text-[24px] font-extrabold">{formatPaise(Number(data.summary.value_at_sale_paise))}</p>
+          </Card>
+        </div>
+      )}
+
+      <div className="flex flex-wrap items-center gap-2">
+        <input className="field max-w-md flex-1" placeholder="Search name, item code or barcode" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Search items" />
+        <button type="button" className="btn-plain" onClick={() => setShowImport((s) => !s)} aria-expanded={showImport}>
+          <Icon name="download" className="size-5 shrink-0 rotate-180" /> Import from Excel
+        </button>
+      </div>
+      <div className="no-scrollbar flex gap-2 overflow-x-auto">
+        {FILTERS.map((f) => (
+          <button
+            key={f.id}
+            type="button"
+            onClick={() => (setFilter(f.id), setOffset(0))}
+            className={`shrink-0 rounded-full px-3.5 py-1.5 text-[14px] font-bold ring-1 ${filter === f.id ? "bg-teal-600 text-white ring-teal-700" : "bg-white ring-line"}`}
+          >
+            {f.label}
+          </button>
+        ))}
+      </div>
+
+      {showImport && <ItemImport onDone={reload} />}
+
+      {loading && !data ? (
+        <Spinner />
+      ) : error || !data ? (
+        <ErrorBox text={error ?? "Couldn't load."} retry={reload} />
+      ) : (
+        <Card className="overflow-x-auto p-0">
+          <table className="w-full text-[14px]">
+            <thead className="bg-page text-left text-[12.5px] uppercase tracking-wide text-muted">
+              <tr>
+                <th className="px-3 py-2">Item</th>
+                <th className="hidden px-3 py-2 md:table-cell">Code / barcode</th>
+                <th className="px-3 py-2 text-right">Rate</th>
+                <th className="hidden px-3 py-2 text-right sm:table-cell">MRP</th>
+                <th className="hidden px-3 py-2 text-right md:table-cell">Purchase</th>
+                <th className="px-3 py-2 text-right">Stock</th>
+              </tr>
+            </thead>
+            <tbody>
+              {data.rows.map((r) => (
+                <tr key={r.id} className="border-t border-line">
+                  <td className="px-3 py-2">
+                    <Link href={`/admin/products/edit?id=${r.product_id}`} className="font-bold hover:underline">
+                      {r.name}
+                    </Link>{" "}
+                    {r.label !== "1 pc" && <span className="text-muted">{r.label}</span>}
+                    <span className="block text-[12.5px] text-muted">
+                      {r.category} · GST {Number(r.gst_rate)}% · {r.online ? "On website" : "Counter only"}
+                    </span>
+                  </td>
+                  <td className="hidden px-3 py-2 text-[13px] text-muted md:table-cell">
+                    {r.sku ?? "—"}
+                    <br />
+                    {r.barcode ?? ""}
+                  </td>
+                  <td className="px-3 py-2 text-right font-semibold">{formatPaise(r.price_paise)}</td>
+                  <td className="hidden px-3 py-2 text-right text-muted sm:table-cell">{r.mrp_paise ? formatPaise(r.mrp_paise) : "—"}</td>
+                  <td className="hidden px-3 py-2 text-right text-muted md:table-cell">{r.purchase_price_paise ? formatPaise(r.purchase_price_paise) : "—"}</td>
+                  <td className={`px-3 py-2 ${r.stock_qty === 0 ? "bg-rose-50" : r.stock_qty <= data.low_at ? "bg-amber-50" : ""}`}>
+                    <StockCell row={r} onSaved={reload} />
+                  </td>
+                </tr>
+              ))}
+              {!data.rows.length && (
+                <tr>
+                  <td colSpan={6} className="px-3 py-8 text-center text-muted">
+                    No items. Import them from Trade Soft with “Import from Excel”.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+          {data.total > PAGE && (
+            <div className="flex items-center justify-between border-t border-line px-3 py-2 text-[14px]">
+              <button type="button" className="btn-plain min-h-9 px-3" disabled={offset === 0} onClick={() => setOffset(Math.max(offset - PAGE, 0))}>
+                <Icon name="left" /> Previous
+              </button>
+              <span className="text-muted">
+                {offset + 1}–{Math.min(offset + PAGE, data.total)} of {data.total.toLocaleString("en-IN")}
+              </span>
+              <button type="button" className="btn-plain min-h-9 px-3" disabled={offset + PAGE >= data.total} onClick={() => setOffset(offset + PAGE)}>
+                Next <Icon name="right" />
+              </button>
+            </div>
+          )}
+        </Card>
+      )}
+    </div>
+  );
+}

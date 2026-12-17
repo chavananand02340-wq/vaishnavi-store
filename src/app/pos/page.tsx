@@ -1,0 +1,452 @@
+"use client";
+
+import Link from "next/link";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useTeam } from "@/state/team";
+import { useToast } from "@/components/ui/Toast";
+import { Icon } from "@/components/ui/Icon";
+import { ItemSearch } from "@/components/pos/ItemSearch";
+import { BillTable } from "@/components/pos/BillTable";
+import { TodayBills } from "@/components/pos/TodayBills";
+import { usePosSync } from "@/hooks/usePosSync";
+import { formatPaise, paiseToRupeesInput } from "@/lib/money";
+import { addItem, billBreakup, billLabel, GST_RATES, MAX_LINE_QTY, PAYMENT_MODES, parseRupees, type BillLine, type PaymentMode, type PosItem } from "@/lib/pos";
+import { receiptHtml, type PaperWidth } from "@/lib/receipt";
+import { beep, printHtml } from "@/lib/print";
+import { readJson, write } from "@/lib/browser-storage";
+import { cachedShopInfo, daySummary, loadShopInfo, printFromBill, printFromDraft, printShop, saveBill, type BillRow, type DraftBill, type ShopInfo } from "@/services/pos";
+
+const DRAFT_KEY = "vs-pos-draft";
+const PREFS_KEY = "vs-pos-prefs";
+type Prefs = { paper: PaperWidth; printOnSave: boolean };
+type Draft = { lines: BillLine[]; payment: PaymentMode; discount: string; name: string; phone: string; cash: string };
+const EMPTY: Draft = { lines: [], payment: "cash", discount: "", name: "", phone: "", cash: "" };
+
+const newKey = () => crypto.randomUUID();
+const shortRef = () => `${new Date().toISOString().slice(11, 16).replace(":", "")}${Math.floor(Math.random() * 90 + 10)}`;
+
+function ago(ms: number) {
+  const s = Math.round((Date.now() - ms) / 1000);
+  if (s < 60) return "just now";
+  if (s < 3600) return `${Math.round(s / 60)} min ago`;
+  return `${Math.round(s / 3600)} h ago`;
+}
+
+/** Counter billing screen. Keyboard first (scanner + F-keys), works offline. */
+export default function PosPage() {
+  const { role, name: me, signOut } = useTeam();
+  const toast = useToast();
+  const sync = usePosSync();
+  const searchRef = useRef<HTMLInputElement>(null);
+
+  const [d, setD] = useState<Draft>(EMPTY);
+  const [flash, setFlash] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [showBills, setShowBills] = useState(false);
+  const [loose, setLoose] = useState<{ name: string; rate: string; qty: string; gst: number } | null>(null);
+  const [prefs, setPrefs] = useState<Prefs>({ paper: 80, printOnSave: true });
+  const [shop, setShop] = useState<ShopInfo | null>(null);
+  const [today, setToday] = useState<{ total: number; bills: number } | null>(null);
+  const [, tick] = useState(0);
+
+  // Restore an unfinished bill (refresh / power cut) and printer settings.
+  useEffect(() => {
+    setD({ ...EMPTY, ...readJson<Partial<Draft>>(DRAFT_KEY, {}) });
+    setPrefs({ paper: 80, printOnSave: true, ...readJson<Partial<Prefs>>(PREFS_KEY, {}) });
+    setShop(cachedShopInfo());
+    void loadShopInfo().then(setShop);
+    const t = setInterval(() => tick((n) => n + 1), 30_000);
+    return () => clearInterval(t);
+  }, []);
+  useEffect(() => {
+    write(DRAFT_KEY, d.lines.length || d.name || d.phone ? d : null);
+  }, [d]);
+
+  const refreshToday = useCallback(() => {
+    void daySummary()
+      .then((s) => setToday({ total: s.total_paise, bills: s.bills }))
+      .catch(() => {});
+  }, []);
+  useEffect(() => {
+    refreshToday();
+  }, [refreshToday, sync.lastSent]);
+
+  const discountPaise = parseRupees(d.discount) ?? 0;
+  const br = useMemo(() => billBreakup(d.lines, discountPaise), [d.lines, discountPaise]);
+  const cashGiven = d.payment === "cash" ? parseRupees(d.cash) : null;
+  const change = cashGiven != null && cashGiven >= br.total ? cashGiven - br.total : null;
+  const lowAt = 5;
+
+  const focusSearch = () => setTimeout(() => searchRef.current?.focus(), 0);
+
+  function addLine(it: PosItem, qty = 1) {
+    const key = newKey();
+    setD((x) => {
+      const lines = addItem(x.lines, it, key, qty);
+      setFlash(lines[lines.length - 1].key);
+      return { ...x, lines };
+    });
+    if (it.s <= 0) toast(`${it.n}: system stock is 0. Sale allowed; fix the count later.`, "error");
+  }
+
+  const setQty = (key: string, qty: number) =>
+    setD((x) => ({ ...x, lines: qty < 1 ? x.lines.filter((l) => l.key !== key) : x.lines.map((l) => (l.key === key ? { ...l, qty: Math.min(qty, MAX_LINE_QTY) } : l)) }));
+  const setRate = (key: string, unit: number) => setD((x) => ({ ...x, lines: x.lines.map((l) => (l.key === key ? { ...l, unit } : l)) }));
+  const remove = (key: string) => setD((x) => ({ ...x, lines: x.lines.filter((l) => l.key !== key) }));
+
+  function print(html: string) {
+    try {
+      printHtml(html);
+    } catch {
+      toast("Couldn't open the printer. Check it is connected.", "error");
+    }
+  }
+  const printBill = (b: BillRow, copy = false) => print(receiptHtml(printFromBill(b, { copy }), printShop(shop), prefs.paper));
+  const printDraft = (x: DraftBill, copy = false, cash: number | null = null) => print(receiptHtml(printFromDraft(x, { copy, cashGiven: cash }), printShop(shop), prefs.paper));
+
+  async function save(withPrint: boolean) {
+    if (saving) return;
+    if (!d.lines.length) {
+      toast("Add an item first.", "error");
+      return focusSearch();
+    }
+    if (discountPaise > br.subtotal) return toast("Discount is more than the bill.", "error");
+    if (d.phone && !/^[6-9]\d{9}$/.test(d.phone.replace(/\D/g, "").slice(-10))) return toast("Phone number looks wrong (10 digits).", "error");
+    setSaving(true);
+    const draft: DraftBill = {
+      key: newKey(),
+      ref: shortRef(),
+      billedAt: new Date().toISOString(),
+      lines: d.lines,
+      payment: d.payment,
+      discount: discountPaise,
+      customerName: d.name.trim(),
+      phone: d.phone.trim(),
+    };
+    const cash = cashGiven;
+    try {
+      const r = await saveBill(draft);
+      if (r.status === "refused") {
+        toast(r.message, "error");
+        return;
+      }
+      if (r.status === "saved") {
+        if (withPrint) print(receiptHtml(printFromBill(r.bill, { cashGiven: cash }), printShop(shop), prefs.paper));
+        toast(`Saved ${billLabel(r.bill.bill_no)} · ${formatPaise(r.bill.total_paise)}${change != null ? ` · Return ${formatPaise(change)}` : ""}`);
+        if (r.short.length) {
+          toast(`Stock was lower than sold for: ${r.short.map((s) => s.name).join(", ")}. Check the count in Items & stock.`, "error");
+        }
+        refreshToday();
+      } else {
+        if (withPrint) printDraft(draft, false, cash);
+        toast(`No internet: bill ${billLabel(null, draft.ref)} kept on this computer. It will be sent automatically.`, "error");
+      }
+      void sync.afterSale(d.lines);
+      void sync.refreshPending();
+      setD({ ...EMPTY, payment: d.payment });
+    } finally {
+      setSaving(false);
+      focusSearch();
+    }
+  }
+
+  function clearBill() {
+    if (d.lines.length && !window.confirm("Clear this bill?")) return;
+    setD({ ...EMPTY, payment: d.payment });
+    focusSearch();
+  }
+
+  // Screen-wide keys (work even when focus is in another box).
+  const keyRef = useRef<(e: KeyboardEvent) => boolean>(() => false);
+  keyRef.current = (e: KeyboardEvent) => {
+    const map: Record<string, () => void> = {
+      F2: focusSearch,
+      F3: () => setShowBills(true),
+      F6: () => setD((x) => ({ ...x, payment: "cash" })),
+      F7: () => setD((x) => ({ ...x, payment: "upi" })),
+      F8: () => setD((x) => ({ ...x, payment: "card" })),
+      F9: () => void save(false),
+      F10: () => void save(true),
+    };
+    const fn = map[e.key];
+    if (!fn) return false;
+    e.preventDefault();
+    fn();
+    return true;
+  };
+  useEffect(() => {
+    const h = (e: KeyboardEvent) => {
+      if (showBills && e.key === "Escape") return setShowBills(false);
+      keyRef.current(e);
+    };
+    window.addEventListener("keydown", h);
+    return () => window.removeEventListener("keydown", h);
+  }, [showBills]);
+
+  /** In the empty search box, + and − change the last line's quantity. */
+  function searchKeys(e: React.KeyboardEvent<HTMLInputElement>): boolean {
+    if (e.key.startsWith("F") && e.key.length > 1) return true; // handled by window listener
+    const empty = !(e.target as HTMLInputElement).value;
+    const last = d.lines[d.lines.length - 1];
+    if (empty && last && (e.key === "+" || e.key === "-")) {
+      e.preventDefault();
+      setQty(last.key, last.qty + (e.key === "+" ? 1 : -1));
+      return true;
+    }
+    return false;
+  }
+
+  function addLoose() {
+    if (!loose) return;
+    const unit = parseRupees(loose.rate);
+    const qty = Number(loose.qty);
+    if (!loose.name.trim() || !unit || !Number.isInteger(qty) || qty < 1) return toast("Write name, rate and quantity.", "error");
+    const key = newKey();
+    setD((x) => ({ ...x, lines: [...x.lines, { key, variantId: null, name: loose.name.trim().slice(0, 120), label: null, hsn: null, gst: loose.gst, mrp: null, listPrice: null, unit, qty }] }));
+    setFlash(key);
+    setLoose(null);
+    focusSearch();
+  }
+
+  const cat = sync.catalog;
+  const status = !sync.online
+    ? { cls: "bg-rose-100 text-rose-900 ring-rose-300", text: "Offline · billing continues" }
+    : sync.loading
+      ? { cls: "bg-amber-100 text-amber-900 ring-amber-300", text: `Loading items… ${sync.progress.toLocaleString("en-IN")}` }
+      : sync.syncError
+        ? { cls: "bg-amber-100 text-amber-900 ring-amber-300", text: "Items not updated" }
+        : { cls: "bg-emerald-100 text-emerald-900 ring-emerald-300", text: `Online · ${cat?.items.length.toLocaleString("en-IN") ?? 0} items · ${cat ? ago(cat.syncedAt) : ""}` };
+
+  return (
+    <div className="flex h-dvh flex-col bg-page">
+      {/* Top bar */}
+      <header className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-line bg-white px-4 py-2">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src="/brand/logo-compact.png" alt="Vaishnavi E-Mart" width={403} height={144} className="h-9 w-auto" />
+        <span className="border-l border-line pl-3 font-display text-[18px] font-bold">Counter billing</span>
+        <span className={`rounded-full px-3 py-1 text-[13px] font-bold ring-1 ${status.cls}`} title={sync.syncError ?? undefined}>
+          {status.text}
+        </span>
+        {sync.pending.length > 0 && (
+          <button type="button" onClick={() => setShowBills(true)} className="rounded-full bg-amber-500 px-3 py-1 text-[13px] font-extrabold text-amber-950">
+            {sync.pending.length} bill{sync.pending.length > 1 ? "s" : ""} waiting to send
+          </button>
+        )}
+        <span className="flex-1" />
+        {today && (
+          <span className="text-[14px] text-muted">
+            Today: <b className="text-ink">{formatPaise(today.total)}</b> · {today.bills} bills
+          </span>
+        )}
+        <button type="button" onClick={() => setShowBills(true)} className="btn-plain min-h-10 px-3">
+          <Icon name="orders" /> Bills <kbd className="text-[11px] text-muted">F3</kbd>
+        </button>
+        <Link href="/staff" className="btn-plain min-h-10 px-3">
+          <Icon name="bell" /> Online orders
+        </Link>
+        {role === "owner" && (
+          <Link href="/admin/items" className="btn-plain min-h-10 px-3">
+            <Icon name="box" /> Items &amp; stock
+          </Link>
+        )}
+        <button type="button" onClick={signOut} className="btn-plain min-h-10 px-3 text-rose-700" title={me}>
+          <Icon name="logout" />
+        </button>
+      </header>
+
+      {sync.loading && !cat ? (
+        <div className="flex flex-1 flex-col items-center justify-center gap-3 text-center">
+          <span className="size-10 animate-spin rounded-full border-4 border-brand-100 border-t-brand-700" aria-hidden />
+          <p className="text-[17px] font-bold">Loading items for billing… {sync.progress.toLocaleString("en-IN")}</p>
+          <p className="max-w-sm text-[14px] text-muted">First time only. After this the list is kept on this computer and billing works even without internet.</p>
+          {sync.syncError && <p className="text-rose-700">{sync.syncError}</p>}
+        </div>
+      ) : (
+        <div className="flex min-h-0 flex-1 flex-col gap-3 p-3 lg:flex-row">
+          {/* Left: search + lines */}
+          <section className="flex min-h-0 min-w-0 flex-1 flex-col gap-3">
+            <ItemSearch
+              ref={searchRef}
+              index={sync.index}
+              lowAt={lowAt}
+              onPick={addLine}
+              onKey={searchKeys}
+              onNotFound={(code) => {
+                beep(330, 250);
+                toast(`Barcode ${code} not found. Search by name, or add as loose item.`, "error");
+              }}
+              onLoose={(n) => setLoose({ name: n, rate: "", qty: "1", gst: 0 })}
+            />
+            {loose && (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  addLoose();
+                }}
+                className="flex flex-wrap items-end gap-2 rounded-2xl bg-white p-3 ring-1 ring-line"
+              >
+                <label className="min-w-48 flex-1">
+                  <span className="label">Loose item</span>
+                  <input className="field" value={loose.name} onChange={(e) => setLoose({ ...loose, name: e.target.value })} autoFocus={!loose.name} />
+                </label>
+                <label className="w-28">
+                  <span className="label">Rate ₹</span>
+                  <input className="field" inputMode="decimal" value={loose.rate} onChange={(e) => setLoose({ ...loose, rate: e.target.value })} autoFocus={!!loose.name} />
+                </label>
+                <label className="w-20">
+                  <span className="label">Qty</span>
+                  <input className="field" inputMode="numeric" value={loose.qty} onChange={(e) => setLoose({ ...loose, qty: e.target.value })} />
+                </label>
+                <label className="w-24">
+                  <span className="label">GST %</span>
+                  <select className="field" value={loose.gst} onChange={(e) => setLoose({ ...loose, gst: Number(e.target.value) })}>
+                    {GST_RATES.map((g) => (
+                      <option key={g} value={g}>
+                        {g}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <button className="btn-brand" type="submit">
+                  Add
+                </button>
+                <button className="btn-plain" type="button" onClick={() => (setLoose(null), focusSearch())}>
+                  Cancel
+                </button>
+              </form>
+            )}
+            <BillTable lines={d.lines} onQty={setQty} onRate={setRate} onRemove={remove} flashKey={flash} />
+            <div className="flex flex-wrap gap-2">
+              <button type="button" className="btn-plain min-h-10" onClick={() => setLoose({ name: "", rate: "", qty: "1", gst: 0 })}>
+                <Icon name="plus" /> Loose item
+              </button>
+              {d.lines.length > 0 && (
+                <button type="button" className="btn-danger min-h-10" onClick={clearBill}>
+                  <Icon name="trash" /> Clear bill
+                </button>
+              )}
+            </div>
+          </section>
+
+          {/* Right: customer, payment, total */}
+          <aside className="flex w-full shrink-0 flex-col gap-3 lg:w-[360px]">
+            <div className="space-y-2 rounded-2xl bg-white p-3 ring-1 ring-line">
+              <div className="grid grid-cols-2 gap-2">
+                <label>
+                  <span className="label">Customer</span>
+                  <input className="field py-2" value={d.name} maxLength={80} onChange={(e) => setD({ ...d, name: e.target.value })} placeholder="Optional" />
+                </label>
+                <label>
+                  <span className="label">Phone</span>
+                  <input className="field py-2" inputMode="tel" value={d.phone} maxLength={14} onChange={(e) => setD({ ...d, phone: e.target.value })} placeholder="Optional" />
+                </label>
+              </div>
+              <div>
+                <span className="label">Payment</span>
+                <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label="Payment mode">
+                  {PAYMENT_MODES.map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={d.payment === m.id}
+                      onClick={() => setD({ ...d, payment: m.id })}
+                      className={`rounded-xl px-2 py-2.5 text-[15px] font-bold ring-1 ${d.payment === m.id ? "bg-brand-700 text-white ring-brand-800" : "bg-white ring-line hover:bg-page"}`}
+                    >
+                      {m.label} <span className="text-[11px] opacity-70">{m.key}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            <div className="space-y-1.5 rounded-2xl bg-white p-3 ring-1 ring-line text-[15px]">
+              <div className="flex justify-between">
+                <span>Items ({br.items} pcs)</span>
+                <span className="font-semibold">{formatPaise(br.subtotal)}</span>
+              </div>
+              <label className="flex items-center justify-between gap-2">
+                <span>Discount ₹</span>
+                <input className="field w-28 py-1.5 text-right" inputMode="decimal" value={d.discount} onChange={(e) => setD({ ...d, discount: e.target.value })} placeholder="0" />
+              </label>
+              {br.roundOff !== 0 && (
+                <div className="flex justify-between text-muted">
+                  <span>Round off</span>
+                  <span>
+                    {br.roundOff > 0 ? "+" : "−"}
+                    {formatPaise(Math.abs(br.roundOff))}
+                  </span>
+                </div>
+              )}
+              {br.tax > 0 && (
+                <div className="flex justify-between text-[13px] text-muted">
+                  <span>GST included</span>
+                  <span>{formatPaise(br.tax)}</span>
+                </div>
+              )}
+              <div className="flex items-end justify-between border-t border-line pt-2">
+                <span className="text-[17px] font-bold">Total</span>
+                <span className="font-display text-[34px] font-extrabold leading-none text-brand-800">{formatPaise(br.total)}</span>
+              </div>
+              {d.payment === "cash" && (
+                <label className="flex items-center justify-between gap-2 pt-1">
+                  <span>Cash given ₹</span>
+                  <input className="field w-28 py-1.5 text-right" inputMode="decimal" value={d.cash} onChange={(e) => setD({ ...d, cash: e.target.value })} placeholder={paiseToRupeesInput(br.total)} />
+                </label>
+              )}
+              {change != null && (
+                <div className="flex justify-between rounded-xl bg-emerald-50 px-3 py-2 text-emerald-900">
+                  <span className="font-bold">Return</span>
+                  <span className="text-[20px] font-extrabold">{formatPaise(change)}</span>
+                </div>
+              )}
+            </div>
+
+            <button type="button" onClick={() => void save(true)} disabled={saving || !d.lines.length} className="btn-brand min-h-14 text-[18px]">
+              <Icon name="check" /> {saving ? "Saving…" : "Save & Print"} <kbd className="text-[12px] opacity-80">F10</kbd>
+            </button>
+            <button type="button" onClick={() => void save(false)} disabled={saving || !d.lines.length} className="btn-plain">
+              Save without printing <kbd className="text-[12px] text-muted">F9</kbd>
+            </button>
+
+            <details className="rounded-2xl bg-white p-3 text-[14px] ring-1 ring-line">
+              <summary className="cursor-pointer font-semibold">Printer</summary>
+              <div className="mt-2 space-y-2">
+                <label className="flex items-center justify-between">
+                  <span>Paper width</span>
+                  <select
+                    className="field w-28 py-1.5"
+                    value={prefs.paper}
+                    onChange={(e) => {
+                      const p = { ...prefs, paper: Number(e.target.value) as PaperWidth };
+                      setPrefs(p);
+                      write(PREFS_KEY, p);
+                    }}
+                  >
+                    <option value={80}>80 mm</option>
+                    <option value={58}>58 mm</option>
+                  </select>
+                </label>
+                <p className="hint">
+                  To print without the print box, start Chrome on this computer with <code>--kiosk-printing</code> and set the thermal printer as default.
+                </p>
+                {!shop?.gstin && <p className="hint text-amber-800">No GSTIN in Shop settings, so bills print as “BILL” without the GST table.</p>}
+              </div>
+            </details>
+          </aside>
+        </div>
+      )}
+
+      {showBills && (
+        <TodayBills
+          isOwner={role === "owner"}
+          pending={sync.pending}
+          onClose={() => (setShowBills(false), focusSearch())}
+          onReprint={(b) => printBill(b, true)}
+          onReprintDraft={(x) => printDraft(x, true)}
+          onChanged={() => (void sync.refreshPending(), void sync.sync(), refreshToday())}
+        />
+      )}
+    </div>
+  );
+}
