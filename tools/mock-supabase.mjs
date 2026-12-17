@@ -261,6 +261,11 @@ const server = http.createServer(async (req, res) => {
         .map((i) => ({ id: i.id, product_id: i.pid, name: i.n, label: i.l, sku: i.c, barcode: i.b, stock_qty: i.s, price_paise: i.p, mrp_paise: i.m, purchase_price_paise: Math.round(i.p * 0.85), gst_rate: i.g, online: i.w, category: "Grocery" }));
       return send(res, 200, { total: rows.length, low_at: 5, summary: { units: rows.reduce((n, r) => n + r.stock_qty, 0), value_at_cost_paise: rows.reduce((n, r) => n + r.stock_qty * r.purchase_price_paise, 0), value_at_sale_paise: rows.reduce((n, r) => n + r.stock_qty * r.price_paise, 0) }, rows: rows.slice(json.p_offset ?? 0, (json.p_offset ?? 0) + (json.p_limit ?? 50)) });
     }
+    if (fn === "pos_list_bills") return send(res, 200, posBills);
+    if (fn === "pos_customer_by_phone") {
+      const b = posBills.find((x) => x.phone && String(json.p_phone).endsWith(x.phone));
+      return send(res, 200, b ? { name: b.customer_name, bills: posBills.filter((x) => x.phone === b.phone).length, total_paise: b.total_paise, last_at: b.billed_at } : null);
+    }
     if (fn === "pos_import_items") return send(res, 200, { added: (json.p_rows ?? []).length, updated: 0, unchanged: 0, skipped: 0, errors: [] });
     if (fn === "quote_cart") return send(res, 200, quote(json.p_items ?? [], json.p_pincode, json.p_coupon));
     if (fn === "place_order") return send(res, 200, { ok: true, order_no: 1013, public_token: orders[0].public_token, duplicate: false, total_paise: quote(json.p_items ?? [], null).total_paise });

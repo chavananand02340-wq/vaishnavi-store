@@ -51,3 +51,5 @@ do $$ begin if to_regprocedure('public.pos_set_stock(uuid, integer)') is not nul
 do $$ begin if to_regprocedure('public.pos_create_bill(uuid, jsonb, text, integer, text, text, timestamptz)') is not null then execute 'grant execute on function public.pos_create_bill(uuid, jsonb, text, integer, text, text, timestamptz) to authenticated'; end if; end $$;
 do $$ begin if to_regprocedure('public.pos_cancel_bill(uuid, text)') is not null then execute 'grant execute on function public.pos_cancel_bill(uuid, text) to authenticated'; end if; end $$;
 do $$ begin if to_regprocedure('public.pos_day_summary(date)') is not null then execute 'grant execute on function public.pos_day_summary(date) to authenticated'; end if; end $$;
+do $$ begin if to_regprocedure('public.pos_list_bills(date)') is not null then execute 'grant execute on function public.pos_list_bills(date) to authenticated'; end if; end $$;
+do $$ begin if to_regprocedure('public.pos_customer_by_phone(text)') is not null then execute 'grant execute on function public.pos_customer_by_phone(text) to authenticated'; end if; end $$;

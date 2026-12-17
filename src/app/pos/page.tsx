@@ -14,7 +14,7 @@ import { addItem, billBreakup, billLabel, GST_RATES, MAX_LINE_QTY, PAYMENT_MODES
 import { receiptHtml, type PaperWidth } from "@/lib/receipt";
 import { beep, printHtml } from "@/lib/print";
 import { readJson, write } from "@/lib/browser-storage";
-import { cachedShopInfo, daySummary, loadShopInfo, printFromBill, printFromDraft, printShop, saveBill, type BillRow, type DraftBill, type ShopInfo } from "@/services/pos";
+import { cachedShopInfo, daySummary, findCustomer, loadShopInfo, printFromBill, printFromDraft, printShop, saveBill, type BillRow, type DraftBill, type ShopInfo } from "@/services/pos";
 
 const DRAFT_KEY = "vs-pos-draft";
 const PREFS_KEY = "vs-pos-prefs";
@@ -48,6 +48,7 @@ export default function PosPage() {
   const [shop, setShop] = useState<ShopInfo | null>(null);
   const [today, setToday] = useState<{ total: number; bills: number } | null>(null);
   const [, tick] = useState(0);
+  const [regular, setRegular] = useState<string | null>(null);
 
   // Restore an unfinished bill (refresh / power cut) and printer settings.
   useEffect(() => {
@@ -70,6 +71,22 @@ export default function PosPage() {
   useEffect(() => {
     refreshToday();
   }, [refreshToday, sync.lastSent]);
+
+  // Mobile number typed: fill the name used last time (counter bill or website order).
+  const phone10 = d.phone.replace(/\D/g, "").slice(-10);
+  useEffect(() => {
+    setRegular(null);
+    if (!/^[6-9]\d{9}$/.test(phone10)) return;
+    let alive = true;
+    void findCustomer(phone10).then((c) => {
+      if (!alive || !c) return;
+      if (c.name) setD((x) => (x.name.trim() ? x : { ...x, name: c.name! }));
+      setRegular(c.bills > 0 ? `${c.bills} bill${c.bills > 1 ? "s" : ""} before · ${formatPaise(c.total_paise)}` : c.name ? "Website customer" : null);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [phone10]);
 
   const discountPaise = parseRupees(d.discount) ?? 0;
   const br = useMemo(() => billBreakup(d.lines, discountPaise), [d.lines, discountPaise]);
@@ -218,13 +235,13 @@ export default function PosPage() {
         : { cls: "bg-emerald-100 text-emerald-900 ring-emerald-300", text: `Online · ${cat?.items.length.toLocaleString("en-IN") ?? 0} items · ${cat ? ago(cat.syncedAt) : ""}` };
 
   return (
-    <div className="flex h-dvh flex-col bg-page">
+    <div className="flex min-h-dvh flex-col bg-page lg:h-dvh">
       {/* Top bar */}
-      <header className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-line bg-white px-4 py-2">
+      <header className="flex flex-wrap items-center gap-x-2 gap-y-2 border-b border-line bg-white px-3 py-2 lg:gap-x-3 lg:px-4">
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src="/brand/logo-compact.png" alt="Vaishnavi E-Mart" width={403} height={144} className="h-9 w-auto" />
-        <span className="border-l border-line pl-3 font-display text-[18px] font-bold">Counter billing</span>
-        <span className={`rounded-full px-3 py-1 text-[13px] font-bold ring-1 ${status.cls}`} title={sync.syncError ?? undefined}>
+        <img src="/brand/logo-compact.png" alt="Vaishnavi E-Mart" width={403} height={144} className="h-8 w-auto lg:h-9" />
+        <span className="hidden border-l border-line pl-3 font-display text-[18px] font-bold sm:inline">Counter billing</span>
+        <span className={`rounded-full px-2.5 py-1 text-[12px] font-bold ring-1 lg:px-3 lg:text-[13px] ${status.cls}`} title={sync.syncError ?? undefined}>
           {status.text}
         </span>
         {sync.pending.length > 0 && (
@@ -234,19 +251,19 @@ export default function PosPage() {
         )}
         <span className="flex-1" />
         {today && (
-          <span className="text-[14px] text-muted">
-            Today: <b className="text-ink">{formatPaise(today.total)}</b> · {today.bills} bills
+          <span className="order-last w-full text-[13px] text-muted sm:order-none sm:w-auto lg:text-[14px]">
+            Today: <b className="text-ink">{formatPaise(today.total)}</b> · {today.bills} bill{today.bills === 1 ? "" : "s"}
           </span>
         )}
         <button type="button" onClick={() => setShowBills(true)} className="btn-plain min-h-10 px-3">
-          <Icon name="orders" /> Bills <kbd className="text-[11px] text-muted">F3</kbd>
+          <Icon name="orders" /> Bills <kbd className="hidden text-[11px] text-muted lg:inline">F3</kbd>
         </button>
         <Link href="/staff" className="btn-plain min-h-10 px-3">
-          <Icon name="bell" /> Online orders
+          <Icon name="bell" /> <span className="hidden sm:inline">Online orders</span>
         </Link>
         {role === "owner" && (
           <Link href="/admin/items" className="btn-plain min-h-10 px-3">
-            <Icon name="box" /> Items &amp; stock
+            <Icon name="box" /> <span className="hidden sm:inline">Items &amp; stock</span>
           </Link>
         )}
         <button type="button" onClick={signOut} className="btn-plain min-h-10 px-3 text-rose-700" title={me}>
@@ -262,9 +279,9 @@ export default function PosPage() {
           {sync.syncError && <p className="text-rose-700">{sync.syncError}</p>}
         </div>
       ) : (
-        <div className="flex min-h-0 flex-1 flex-col gap-3 p-3 lg:flex-row">
+        <div className={`flex flex-1 flex-col gap-3 p-3 lg:min-h-0 lg:flex-row ${d.lines.length ? "pb-28 lg:pb-3" : ""}`}>
           {/* Left: search + lines */}
-          <section className="flex min-h-0 min-w-0 flex-1 flex-col gap-3">
+          <section className="flex min-w-0 flex-col gap-3 lg:min-h-0 lg:flex-1">
             <ItemSearch
               ref={searchRef}
               index={sync.index}
@@ -331,16 +348,20 @@ export default function PosPage() {
           {/* Right: customer, payment, total */}
           <aside className="flex w-full shrink-0 flex-col gap-3 lg:w-[360px]">
             <div className="space-y-2 rounded-2xl bg-white p-3 ring-1 ring-line">
+              <p className="text-[14px] font-bold">
+                Customer <span className="font-normal text-muted">(optional, printed on the bill)</span>
+              </p>
               <div className="grid grid-cols-2 gap-2">
                 <label>
-                  <span className="label">Customer</span>
-                  <input className="field py-2" value={d.name} maxLength={80} onChange={(e) => setD({ ...d, name: e.target.value })} placeholder="Optional" />
+                  <span className="label">Mobile number</span>
+                  <input className="field py-2" type="tel" inputMode="tel" autoComplete="off" value={d.phone} maxLength={14} onChange={(e) => setD({ ...d, phone: e.target.value })} placeholder="10 digits" />
                 </label>
                 <label>
-                  <span className="label">Phone</span>
-                  <input className="field py-2" inputMode="tel" value={d.phone} maxLength={14} onChange={(e) => setD({ ...d, phone: e.target.value })} placeholder="Optional" />
+                  <span className="label">Name</span>
+                  <input className="field py-2" autoComplete="off" value={d.name} maxLength={80} onChange={(e) => setD({ ...d, name: e.target.value })} placeholder="Customer name" />
                 </label>
               </div>
+              {regular && <p className="text-[13px] font-semibold text-emerald-800">Regular customer: {regular}</p>}
               <div>
                 <span className="label">Payment</span>
                 <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label="Payment mode">
@@ -402,7 +423,7 @@ export default function PosPage() {
               )}
             </div>
 
-            <button type="button" onClick={() => void save(true)} disabled={saving || !d.lines.length} className="btn-brand min-h-14 text-[18px]">
+            <button type="button" onClick={() => void save(true)} disabled={saving || !d.lines.length} className="btn-brand hidden min-h-14 text-[18px] lg:inline-flex">
               <Icon name="check" /> {saving ? "Saving…" : "Save & Print"} <kbd className="text-[12px] opacity-80">F10</kbd>
             </button>
             <button type="button" onClick={() => void save(false)} disabled={saving || !d.lines.length} className="btn-plain">
@@ -434,6 +455,21 @@ export default function PosPage() {
               </div>
             </details>
           </aside>
+        </div>
+      )}
+
+      {/* Phone: total + save always in reach */}
+      {d.lines.length > 0 && !showBills && (
+        <div className="fixed inset-x-0 bottom-0 z-40 flex items-center gap-3 border-t border-line bg-white px-3 py-2 pb-[max(.5rem,env(safe-area-inset-bottom))] shadow-[0_-8px_20px_-12px_rgba(0,0,0,.25)] lg:hidden">
+          <div className="min-w-0">
+            <p className="text-[12px] text-muted">
+              {br.items} pcs · {d.payment.toUpperCase()}
+            </p>
+            <p className="font-display text-[24px] font-extrabold leading-none text-brand-800">{formatPaise(br.total)}</p>
+          </div>
+          <button type="button" onClick={() => void save(true)} disabled={saving} className="btn-brand ml-auto min-h-12 flex-1">
+            <Icon name="check" /> {saving ? "Saving…" : "Save & Print"}
+          </button>
         </div>
       )}
 
