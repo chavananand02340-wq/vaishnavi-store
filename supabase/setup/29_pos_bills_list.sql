@@ -24,6 +24,7 @@ begin
 end $$;
 
 -- Name last used with this mobile number (fills the customer name at the counter).
+-- Part 33 replaces this with a version that also returns the udhaar balance.
 create or replace function public.pos_customer_by_phone(p_phone text)
 returns jsonb language plpgsql stable security definer set search_path = '' as $$
 declare

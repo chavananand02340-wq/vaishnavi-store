@@ -104,6 +104,19 @@ const posItems = variants.map((v, k) => ({
 }));
 const posBills = [];
 const stockDocs = [];
+const customers = [
+  { id: uuid("cu1"), name: "Ramesh Kale", phone: "9876543210", address: "Ramnagar", credit_limit_paise: 200000, notes: null },
+  { id: uuid("cu2"), name: "Sunita Patil", phone: "9822012345", address: null, credit_limit_paise: null, notes: "Pays on the 1st" },
+  { id: uuid("cu3"), name: "Anil Bhoyar", phone: "9970011223", address: null, credit_limit_paise: null, notes: null },
+];
+const ledger = [
+  { id: 1, customer_id: customers[0].id, kind: "opening", amount_paise: 120000, mode: null, bill_id: null, bill_no: null, note: "From old register", at: iso(60 * 24 * 20), status: "done", cancel_reason: null },
+  { id: 2, customer_id: customers[0].id, kind: "sale", amount_paise: 45000, mode: null, bill_id: "b", bill_no: 96, note: "Bill C-96", at: iso(60 * 24 * 6), status: "done", cancel_reason: null },
+  { id: 3, customer_id: customers[0].id, kind: "payment", amount_paise: -50000, mode: "upi", bill_id: null, bill_no: null, note: null, at: iso(60 * 24 * 2), status: "done", cancel_reason: null },
+  { id: 4, customer_id: customers[1].id, kind: "sale", amount_paise: 32000, mode: null, bill_id: "b2", bill_no: 99, note: "Bill C-99", at: iso(60 * 5), status: "done", cancel_reason: null },
+  { id: 5, customer_id: customers[2].id, kind: "payment", amount_paise: -10000, mode: "cash", bill_id: null, bill_no: null, note: "advance", at: iso(60 * 30), status: "done", cancel_reason: null },
+];
+const bal = (id) => ledger.filter((l) => l.customer_id === id && l.status === "done").reduce((n, l) => n + l.amount_paise, 0);
 function posBill(a) {
   const lines = (a.p_items ?? []).map((e) => {
     const it = posItems.find((x) => x.id === e.variant_id);
@@ -263,7 +276,32 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, { total: rows.length, low_at: 5, summary: { units: rows.reduce((n, r) => n + r.stock_qty, 0), value_at_cost_paise: rows.reduce((n, r) => n + r.stock_qty * r.purchase_price_paise, 0), value_at_sale_paise: rows.reduce((n, r) => n + r.stock_qty * r.price_paise, 0) }, rows: rows.slice(json.p_offset ?? 0, (json.p_offset ?? 0) + (json.p_limit ?? 50)) });
     }
     if (fn === "pos_list_bills") return send(res, 200, posBills);
+    if (fn === "pos_customers") {
+      const rows = customers.map((c) => ({ ...c, balance_paise: bal(c.id), last_at: iso(60), last_payment_at: ledger.filter((l) => l.customer_id === c.id && l.kind === "payment").at(-1)?.at ?? null }))
+        .filter((c) => (json.p_filter === "all" ? true : json.p_filter === "advance" ? c.balance_paise < 0 : c.balance_paise > 0))
+        .filter((c) => !json.p_query || c.name.toLowerCase().includes(String(json.p_query).toLowerCase()) || c.phone.includes(json.p_query))
+        .sort((a, b) => b.balance_paise - a.balance_paise);
+      const all = customers.map((c) => bal(c.id));
+      return send(res, 200, { total: rows.length, due_paise: all.filter((x) => x > 0).reduce((n, x) => n + x, 0), due_customers: all.filter((x) => x > 0).length, rows });
+    }
+    if (fn === "pos_customer_statement") {
+      const c = customers.find((x) => x.id === json.p_customer);
+      let run = 0;
+      const entries = ledger.filter((l) => l.customer_id === c?.id).map((l) => ({ ...l, running_paise: l.status === "done" ? (run += l.amount_paise) : null }));
+      return send(res, 200, c ? { ...c, balance_paise: bal(c.id), entries } : null);
+    }
+    if (fn === "pos_receive_payment") {
+      ledger.push({ id: ledger.length + 1, customer_id: json.p_customer, kind: "payment", amount_paise: -json.p_amount_paise, mode: json.p_mode, bill_id: null, bill_no: null, note: json.p_note, at: new Date().toISOString(), status: "done", cancel_reason: null });
+      return send(res, 200, { ok: true, balance_paise: bal(json.p_customer) });
+    }
+    if (fn === "pos_save_customer") {
+      const c = { id: uuid(`cu${customers.length + 1}`), name: json.p_name, phone: json.p_phone, address: json.p_address, credit_limit_paise: json.p_credit_limit_paise, notes: json.p_notes };
+      customers.push(c);
+      return send(res, 200, { ok: true, id: c.id });
+    }
     if (fn === "pos_customer_by_phone") {
+      const cu = customers.find((x) => String(json.p_phone).endsWith(x.phone));
+      if (cu) return send(res, 200, { name: cu.name, bills: 3, total_paise: 120000, last_at: iso(60), customer_id: cu.id, balance_paise: bal(cu.id), credit_limit_paise: cu.credit_limit_paise });
       const b = posBills.find((x) => x.phone && String(json.p_phone).endsWith(x.phone));
       return send(res, 200, b ? { name: b.customer_name, bills: posBills.filter((x) => x.phone === b.phone).length, total_paise: b.total_paise, last_at: b.billed_at } : null);
     }

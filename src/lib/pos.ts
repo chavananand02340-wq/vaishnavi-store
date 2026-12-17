@@ -22,12 +22,21 @@ export type PosItem = {
   t: string; // last changed (for sync)
 };
 
-export type PaymentMode = "cash" | "upi" | "card";
+export type PaymentMode = "cash" | "upi" | "card" | "credit";
+/** How money actually changed hands (udhaar payments, paid-now on an udhaar bill). */
+export type MoneyMode = Exclude<PaymentMode, "credit">;
 export const PAYMENT_MODES: { id: PaymentMode; label: string; key: string }[] = [
   { id: "cash", label: "Cash", key: "F6" },
   { id: "upi", label: "UPI", key: "F7" },
   { id: "card", label: "Card", key: "F8" },
+  { id: "credit", label: "Udhaar", key: "F4" },
 ];
+
+/** WhatsApp link (India number) with a ready message. */
+export function whatsappLink(phone: string, text: string): string {
+  const digits = phone.replace(/\D/g, "").slice(-10);
+  return `https://wa.me/91${digits}?text=${encodeURIComponent(text)}`;
+}
 
 export const GST_RATES = [0, 0.25, 1.5, 3, 5, 12, 18, 28, 40] as const;
 export const MAX_LINE_QTY = 9999;

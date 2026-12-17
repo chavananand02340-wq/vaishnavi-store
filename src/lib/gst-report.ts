@@ -66,6 +66,7 @@ export function buildReportSheets(g: GstReport, p: ProfitReport | null, shopName
       ["  Cash", money(c.cash_paise)],
       ["  UPI", money(c.upi_paise)],
       ["  Card", money(c.card_paise)],
+      ["  Udhaar (credit bills)", money(c.credit_paise ?? 0)],
       ["  Discount given", money(c.discount_paise)],
       ["  Round off", money(c.round_off_paise)],
       ["Cancelled bills (not counted)", c.cancelled],

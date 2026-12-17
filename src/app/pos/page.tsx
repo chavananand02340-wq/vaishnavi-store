@@ -10,7 +10,7 @@ import { BillTable } from "@/components/pos/BillTable";
 import { TodayBills } from "@/components/pos/TodayBills";
 import { usePosSync } from "@/hooks/usePosSync";
 import { formatPaise, paiseToRupeesInput } from "@/lib/money";
-import { addItem, billBreakup, billLabel, GST_RATES, MAX_LINE_QTY, PAYMENT_MODES, parseRupees, type BillLine, type PaymentMode, type PosItem } from "@/lib/pos";
+import { addItem, billBreakup, billLabel, GST_RATES, MAX_LINE_QTY, PAYMENT_MODES, parseRupees, type BillLine, type MoneyMode, type PaymentMode, type PosItem } from "@/lib/pos";
 import { receiptHtml, type PaperWidth } from "@/lib/receipt";
 import { beep, printHtml } from "@/lib/print";
 import { readJson, write } from "@/lib/browser-storage";
@@ -19,8 +19,8 @@ import { cachedShopInfo, daySummary, findCustomer, loadShopInfo, printFromBill, 
 const DRAFT_KEY = "vs-pos-draft";
 const PREFS_KEY = "vs-pos-prefs";
 type Prefs = { paper: PaperWidth; printOnSave: boolean };
-type Draft = { lines: BillLine[]; payment: PaymentMode; discount: string; name: string; phone: string; cash: string };
-const EMPTY: Draft = { lines: [], payment: "cash", discount: "", name: "", phone: "", cash: "" };
+type Draft = { lines: BillLine[]; payment: PaymentMode; discount: string; name: string; phone: string; cash: string; paidNow: string; paidMode: MoneyMode };
+const EMPTY: Draft = { lines: [], payment: "cash", discount: "", name: "", phone: "", cash: "", paidNow: "", paidMode: "cash" };
 
 const newKey = () => crypto.randomUUID();
 const shortRef = () => `${new Date().toISOString().slice(11, 16).replace(":", "")}${Math.floor(Math.random() * 90 + 10)}`;
@@ -49,6 +49,7 @@ export default function PosPage() {
   const [today, setToday] = useState<{ total: number; bills: number } | null>(null);
   const [, tick] = useState(0);
   const [regular, setRegular] = useState<string | null>(null);
+  const [khata, setKhata] = useState<{ balance: number; limit: number | null } | null>(null);
 
   // Restore an unfinished bill (refresh / power cut) and printer settings.
   useEffect(() => {
@@ -76,11 +77,13 @@ export default function PosPage() {
   const phone10 = d.phone.replace(/\D/g, "").slice(-10);
   useEffect(() => {
     setRegular(null);
+    setKhata(null);
     if (!/^[6-9]\d{9}$/.test(phone10)) return;
     let alive = true;
     void findCustomer(phone10).then((c) => {
       if (!alive || !c) return;
       if (c.name) setD((x) => (x.name.trim() ? x : { ...x, name: c.name! }));
+      if (c.customer_id != null) setKhata({ balance: Number(c.balance_paise ?? 0), limit: c.credit_limit_paise ?? null });
       setRegular(c.bills > 0 ? `${c.bills} bill${c.bills > 1 ? "s" : ""} before · ${formatPaise(c.total_paise)}` : c.name ? "Website customer" : null);
     });
     return () => {
@@ -92,6 +95,11 @@ export default function PosPage() {
   const br = useMemo(() => billBreakup(d.lines, discountPaise), [d.lines, discountPaise]);
   const cashGiven = d.payment === "cash" ? parseRupees(d.cash) : null;
   const change = cashGiven != null && cashGiven >= br.total ? cashGiven - br.total : null;
+  const isCredit = d.payment === "credit";
+  const paidNow = isCredit ? Math.min(parseRupees(d.paidNow) ?? 0, br.total) : 0;
+  const onKhata = isCredit ? br.total - paidNow : 0;
+  const khataAfter = isCredit && khata ? khata.balance + onKhata : null;
+  const overLimit = khataAfter != null && khata?.limit != null && khataAfter > khata.limit;
   const lowAt = 5;
 
   const focusSearch = () => setTimeout(() => searchRef.current?.focus(), 0);
@@ -129,6 +137,9 @@ export default function PosPage() {
     }
     if (discountPaise > br.subtotal) return toast("Discount is more than the bill.", "error");
     if (d.phone && !/^[6-9]\d{9}$/.test(d.phone.replace(/\D/g, "").slice(-10))) return toast("Phone number looks wrong (10 digits).", "error");
+    if (isCredit && (!/^[6-9]\d{9}$/.test(phone10) || d.name.trim().length < 2)) return toast("Udhaar needs the customer's name and 10-digit mobile number.", "error");
+    if (isCredit && d.paidNow && parseRupees(d.paidNow) == null) return toast("Paid now amount looks wrong.", "error");
+    if (overLimit && !window.confirm(`Udhaar will be ${formatPaise(khataAfter!)}, above this customer's limit of ${formatPaise(khata!.limit!)}. Give udhaar anyway?`)) return;
     setSaving(true);
     const draft: DraftBill = {
       key: newKey(),
@@ -139,7 +150,9 @@ export default function PosPage() {
       discount: discountPaise,
       customerName: d.name.trim(),
       phone: d.phone.trim(),
+      ...(isCredit ? { paidNow, paidMode: d.paidMode } : {}),
     };
+    const credit = isCredit ? { paidNow, paidMode: d.paidMode, previous: khata?.balance ?? null } : undefined;
     const cash = cashGiven;
     try {
       const r = await saveBill(draft);
@@ -148,19 +161,23 @@ export default function PosPage() {
         return;
       }
       if (r.status === "saved") {
-        if (withPrint) print(receiptHtml(printFromBill(r.bill, { cashGiven: cash }), printShop(shop), prefs.paper));
-        toast(`Saved ${billLabel(r.bill.bill_no)} · ${formatPaise(r.bill.total_paise)}${change != null ? ` · Return ${formatPaise(change)}` : ""}`);
+        if (withPrint) print(receiptHtml(printFromBill(r.bill, { cashGiven: cash, credit }), printShop(shop), prefs.paper));
+        toast(
+          isCredit
+            ? `Saved ${billLabel(r.bill.bill_no)} · ${formatPaise(onKhata)} on ${d.name.trim()}'s udhaar`
+            : `Saved ${billLabel(r.bill.bill_no)} · ${formatPaise(r.bill.total_paise)}${change != null ? ` · Return ${formatPaise(change)}` : ""}`,
+        );
         if (r.short.length) {
           toast(`Stock was lower than sold for: ${r.short.map((s) => s.name).join(", ")}. Check the count in Items & stock.`, "error");
         }
         refreshToday();
       } else {
-        if (withPrint) printDraft(draft, false, cash);
+        if (withPrint) print(receiptHtml(printFromDraft(draft, { cashGiven: cash, credit }), printShop(shop), prefs.paper));
         toast(`No internet: bill ${billLabel(null, draft.ref)} kept on this computer. It will be sent automatically.`, "error");
       }
       void sync.afterSale(d.lines);
       void sync.refreshPending();
-      setD({ ...EMPTY, payment: d.payment });
+      setD({ ...EMPTY, payment: d.payment === "credit" ? "cash" : d.payment });
     } finally {
       setSaving(false);
       focusSearch();
@@ -182,6 +199,7 @@ export default function PosPage() {
       F6: () => setD((x) => ({ ...x, payment: "cash" })),
       F7: () => setD((x) => ({ ...x, payment: "upi" })),
       F8: () => setD((x) => ({ ...x, payment: "card" })),
+      F4: () => setD((x) => ({ ...x, payment: "credit" })),
       F9: () => void save(false),
       F10: () => void save(true),
     };
@@ -258,6 +276,9 @@ export default function PosPage() {
         <button type="button" onClick={() => setShowBills(true)} className="btn-plain min-h-10 px-3">
           <Icon name="orders" /> Bills <kbd className="hidden text-[11px] text-muted lg:inline">F3</kbd>
         </button>
+        <Link href="/pos/udhaar" className="btn-plain min-h-10 px-3">
+          <Icon name="rupee" /> <span className="hidden sm:inline">Udhaar</span>
+        </Link>
         <Link href="/staff" className="btn-plain min-h-10 px-3">
           <Icon name="bell" /> <span className="hidden sm:inline">Online orders</span>
         </Link>
@@ -362,9 +383,15 @@ export default function PosPage() {
                 </label>
               </div>
               {regular && <p className="text-[13px] font-semibold text-emerald-800">Regular customer: {regular}</p>}
+              {khata && khata.balance !== 0 && (
+                <p className={`rounded-lg px-2.5 py-1.5 text-[13.5px] font-bold ${khata.balance > 0 ? "bg-amber-50 text-amber-900" : "bg-emerald-50 text-emerald-900"}`}>
+                  {khata.balance > 0 ? `Udhaar baaki ${formatPaise(khata.balance)}` : `Advance ${formatPaise(-khata.balance)}`}
+                  {khata.limit != null && <span className="font-semibold"> · limit {formatPaise(khata.limit)}</span>}
+                </p>
+              )}
               <div>
                 <span className="label">Payment</span>
-                <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label="Payment mode">
+                <div className="grid grid-cols-4 gap-1.5" role="radiogroup" aria-label="Payment mode">
                   {PAYMENT_MODES.map((m) => (
                     <button
                       key={m.id}
@@ -372,9 +399,9 @@ export default function PosPage() {
                       role="radio"
                       aria-checked={d.payment === m.id}
                       onClick={() => setD({ ...d, payment: m.id })}
-                      className={`rounded-xl px-2 py-2.5 text-[15px] font-bold ring-1 ${d.payment === m.id ? "bg-brand-700 text-white ring-brand-800" : "bg-white ring-line hover:bg-page"}`}
+                      className={`rounded-xl px-1 py-2.5 text-[14.5px] font-bold ring-1 ${d.payment === m.id ? (m.id === "credit" ? "bg-amber-500 text-amber-950 ring-amber-600" : "bg-brand-700 text-white ring-brand-800") : "bg-white ring-line hover:bg-page"}`}
                     >
-                      {m.label} <span className="text-[11px] opacity-70">{m.key}</span>
+                      {m.label} <span className="hidden text-[11px] opacity-70 xl:inline">{m.key}</span>
                     </button>
                   ))}
                 </div>
@@ -409,6 +436,34 @@ export default function PosPage() {
                 <span className="text-[17px] font-bold">Total</span>
                 <span className="font-display text-[34px] font-extrabold leading-none text-brand-800">{formatPaise(br.total)}</span>
               </div>
+              {isCredit && (
+                <div className="space-y-1.5 rounded-xl bg-amber-50 p-2.5 ring-1 ring-amber-200">
+                  <label className="flex items-center justify-between gap-2">
+                    <span className="font-semibold">Paid now ₹</span>
+                    <input className="field w-28 py-1.5 text-right" inputMode="decimal" value={d.paidNow} onChange={(e) => setD({ ...d, paidNow: e.target.value })} placeholder="0" />
+                  </label>
+                  {paidNow > 0 && (
+                    <div className="flex gap-1.5" role="radiogroup" aria-label="Paid now by">
+                      {(["cash", "upi", "card"] as const).map((m) => (
+                        <button key={m} type="button" role="radio" aria-checked={d.paidMode === m} onClick={() => setD({ ...d, paidMode: m })} className={`flex-1 rounded-lg py-1.5 text-[13px] font-bold ring-1 ${d.paidMode === m ? "bg-amber-500 text-amber-950 ring-amber-600" : "bg-white ring-amber-200"}`}>
+                          {m.toUpperCase()}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  <div className="flex justify-between font-bold text-amber-950">
+                    <span>On udhaar</span>
+                    <span>{formatPaise(onKhata)}</span>
+                  </div>
+                  {khataAfter != null && (
+                    <p className={`text-[13px] ${overLimit ? "font-bold text-rose-700" : "text-amber-900"}`}>
+                      Total udhaar after this bill: {formatPaise(khataAfter)}
+                      {overLimit && " (above limit)"}
+                    </p>
+                  )}
+                  {(!/^[6-9]\d{9}$/.test(phone10) || d.name.trim().length < 2) && <p className="text-[13px] font-semibold text-rose-700">Fill the customer&apos;s mobile and name above.</p>}
+                </div>
+              )}
               {d.payment === "cash" && (
                 <label className="flex items-center justify-between gap-2 pt-1">
                   <span>Cash given ₹</span>
@@ -463,7 +518,7 @@ export default function PosPage() {
         <div className="fixed inset-x-0 bottom-0 z-40 flex items-center gap-3 border-t border-line bg-white px-3 py-2 pb-[max(.5rem,env(safe-area-inset-bottom))] shadow-[0_-8px_20px_-12px_rgba(0,0,0,.25)] lg:hidden">
           <div className="min-w-0">
             <p className="text-[12px] text-muted">
-              {br.items} pcs · {d.payment.toUpperCase()}
+              {br.items} pcs · {isCredit ? "UDHAAR" : d.payment.toUpperCase()}
             </p>
             <p className="font-display text-[24px] font-extrabold leading-none text-brand-800">{formatPaise(br.total)}</p>
           </div>

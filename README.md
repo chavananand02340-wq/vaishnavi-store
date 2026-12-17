@@ -21,6 +21,7 @@ Online grocery ordering for Vaishnavi Store (kirana, Wardha) at **https://vaishn
 | Items & stock `/admin/items` | Import ~28,000 items from Trade Soft (Excel/CSV), stock value, low/out of stock, set counted stock |
 | Purchase & challan `/admin/purchase` | Supplier bills (stock in, purchase rate, input GST), challan in/out, cancel reverses stock |
 | Reports & GST `/admin/reports` | Counter/website sales, GST by rate (CGST/SGST), HSN summary, purchase GST, item-wise profit, Excel for the CA |
+| Udhaar khata `/pos/udhaar` | Credit bills at the counter (paid-now split), money received, khata with running balance, opening balances, limits, WhatsApp reminders |
 | Emails | Customer "order received", owner "new order", customer "we're packing" |
 
 ## Run it locally

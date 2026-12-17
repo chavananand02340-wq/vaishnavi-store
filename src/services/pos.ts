@@ -5,7 +5,7 @@ import { AppError, unwrap } from "@/lib/errors";
 import { idbGet, idbSet } from "@/lib/idb";
 import { readJson, write } from "@/lib/browser-storage";
 import { chunk, type ImportRow } from "@/lib/pos-import";
-import { billBreakup, mergeItems, type BillLine, type PaymentMode, type PosItem } from "@/lib/pos";
+import { billBreakup, mergeItems, type BillLine, type MoneyMode, type PaymentMode, type PosItem } from "@/lib/pos";
 import type { PrintBill, PrintShop } from "@/lib/receipt";
 import { FALLBACK_STORE_NAME } from "@/config/site";
 
@@ -146,6 +146,9 @@ export type DraftBill = {
   discount: number;
   customerName: string;
   phone: string;
+  /** Udhaar bill: part paid at the counter, and how. */
+  paidNow?: number;
+  paidMode?: MoneyMode;
   /** Set when the server refused it (e.g. an item was deleted): needs a person. */
   error?: string;
 };
@@ -181,6 +184,7 @@ async function send(d: DraftBill): Promise<SaveResult> {
         p_customer_name: d.customerName || null,
         p_phone: d.phone || null,
         p_billed_at: d.billedAt,
+        ...(d.payment === "credit" ? { p_paid_now_paise: d.paidNow ?? 0, p_paid_mode: d.paidMode ?? "cash" } : {}),
       })
       .abortSignal(ctrl.signal);
     if (res.error) {
@@ -249,7 +253,7 @@ export async function listBills(day?: string): Promise<BillRow[]> {
   return rows;
 }
 
-export type CustomerHint = { name: string | null; bills: number; total_paise: number; last_at: string | null };
+export type CustomerHint = { name: string | null; bills: number; total_paise: number; last_at: string | null; customer_id?: string; balance_paise?: number; credit_limit_paise?: number | null };
 
 /** Name last used with this mobile number (counter bills, then website orders). Never throws. */
 export async function findCustomer(phone: string): Promise<CustomerHint | null> {
@@ -277,6 +281,10 @@ export type DaySummary = {
   cash_paise: number;
   upi_paise: number;
   card_paise: number;
+  credit_paise?: number;
+  received_cash_paise?: number;
+  received_upi_paise?: number;
+  received_card_paise?: number;
   gst: { rate: number; taxable_paise: number; tax_paise: number }[];
 };
 
@@ -350,7 +358,9 @@ export async function importItems(
 // ---------- Printing ----------
 
 /** Saved bill → printable data. */
-export function printFromBill(b: BillRow, extra: { copy?: boolean; cashGiven?: number | null } = {}): PrintBill {
+export type PrintExtra = { copy?: boolean; cashGiven?: number | null; credit?: PrintBill["credit"] };
+
+export function printFromBill(b: BillRow, extra: PrintExtra = {}): PrintBill {
   const gst = new Map<number, { taxable: number; tax: number }>();
   for (const i of b.items) {
     const r = gst.get(Number(i.gst_rate)) ?? { taxable: 0, tax: 0 };
@@ -377,7 +387,7 @@ export function printFromBill(b: BillRow, extra: { copy?: boolean; cashGiven?: n
 }
 
 /** Bill waiting to be sent → printable data (same maths as the server). */
-export function printFromDraft(d: DraftBill, extra: { copy?: boolean; cashGiven?: number | null } = {}): PrintBill {
+export function printFromDraft(d: DraftBill, extra: PrintExtra = {}): PrintBill {
   const br = billBreakup(d.lines, d.discount);
   return {
     billNo: null,

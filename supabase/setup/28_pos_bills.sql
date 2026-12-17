@@ -12,7 +12,7 @@ create table if not exists public.pos_bills (
   idempotency_key  uuid not null unique,
   customer_name    text check (length(customer_name) <= 80),
   phone            text check (phone ~ '^[6-9][0-9]{9}$'),
-  payment_mode     text not null check (payment_mode in ('cash', 'upi', 'card')),
+  payment_mode     text not null check (payment_mode in ('cash', 'upi', 'card', 'credit')),  -- credit = udhaar (part 33)
   item_count       integer not null check (item_count >= 0),
   subtotal_paise   integer not null check (subtotal_paise >= 0),
   discount_paise   integer not null default 0 check (discount_paise >= 0 and discount_paise <= subtotal_paise),
@@ -83,6 +83,9 @@ revoke all on function private.pos_bill_json(uuid) from public, anon, authentica
 -- Stock never blocks a counter sale (the item is in the customer's hand); if the
 -- system showed less, stock goes to 0 and the item is listed in "short" so the
 -- owner can fix the count.
+-- p_payment_mode 'credit' (udhaar, part 33) needs the customer's name and mobile; part of it
+-- can be paid at once (p_paid_now_paise, by p_paid_mode). The rest goes on their khata.
+drop function if exists public.pos_create_bill(uuid, jsonb, text, integer, text, text, timestamptz);
 create or replace function public.pos_create_bill(
   p_key uuid,
   p_items jsonb,
@@ -90,7 +93,9 @@ create or replace function public.pos_create_bill(
   p_discount_paise integer default 0,
   p_customer_name text default null,
   p_phone text default null,
-  p_billed_at timestamptz default null)
+  p_billed_at timestamptz default null,
+  p_paid_now_paise integer default 0,
+  p_paid_mode text default 'cash')
 returns jsonb language plpgsql security definer set search_path = '' as $$
 declare
   v_existing uuid;
@@ -144,10 +149,21 @@ begin
   if n > 300 then
     return jsonb_build_object('ok', false, 'code', 'too_many', 'message', 'Too many lines in one bill (max 300).');
   end if;
-  if coalesce(p_payment_mode, '') not in ('cash', 'upi', 'card') then
-    return jsonb_build_object('ok', false, 'code', 'invalid', 'message', 'Choose cash, UPI or card.');
+  if coalesce(p_payment_mode, '') not in ('cash', 'upi', 'card', 'credit') then
+    return jsonb_build_object('ok', false, 'code', 'invalid', 'message', 'Choose cash, UPI, card or udhaar.');
   end if;
   if v_phone is not null and v_phone !~ '^[6-9][0-9]{9}$' then v_phone := null; end if;
+  if p_payment_mode = 'credit' then
+    if to_regprocedure('private.pos_ledger_for_bill(uuid, integer, text)') is null then
+      return jsonb_build_object('ok', false, 'code', 'invalid', 'message', 'Udhaar is not set up yet (run setup part 33).');
+    end if;
+    if v_phone is null or length(trim(coalesce(p_customer_name, ''))) < 2 then
+      return jsonb_build_object('ok', false, 'code', 'invalid', 'message', 'Udhaar needs the customer''s name and 10-digit mobile number.');
+    end if;
+    if coalesce(p_paid_mode, 'cash') not in ('cash', 'upi', 'card') then
+      return jsonb_build_object('ok', false, 'code', 'invalid', 'message', 'Paid-now mode must be cash, UPI or card.');
+    end if;
+  end if;
   -- Offline bills can arrive late; keep their time unless it is clearly wrong.
   if v_when > now() + interval '10 minutes' or v_when < now() - interval '7 days' then v_when := now(); end if;
 
@@ -202,6 +218,9 @@ begin
   -- Round to the nearest rupee, as shops do.
   v_after := v_sub - v_disc;
   v_round := (round(v_after / 100.0) * 100)::integer - v_after;
+  if p_payment_mode = 'credit' and (coalesce(p_paid_now_paise, 0) < 0 or coalesce(p_paid_now_paise, 0) > v_after + v_round) then
+    raise exception 'Paid now must be between ₹0 and the bill total' using errcode = 'P0001';
+  end if;
 
   begin
     insert into public.pos_bills (idempotency_key, customer_name, phone, payment_mode, item_count,
@@ -242,6 +261,11 @@ begin
 
   update public.pos_bills set taxable_paise = v_taxable_total, tax_paise = v_tax_total where id = v_bill;
 
+  -- Udhaar: put the bill on the customer's khata (minus anything paid now).
+  if p_payment_mode = 'credit' then
+    perform private.pos_ledger_for_bill(v_bill, coalesce(p_paid_now_paise, 0), coalesce(p_paid_mode, 'cash'));
+  end if;
+
   return jsonb_build_object('ok', true, 'duplicate', false, 'bill', private.pos_bill_json(v_bill), 'short', v_short);
 end $$;
 
@@ -268,6 +292,10 @@ begin
   update public.pos_bills set status = 'cancelled', cancelled_at = now(), cancelled_by = auth.uid(),
     cancel_reason = nullif(left(trim(coalesce(p_reason, '')), 200), '')
     where id = p_id;
+  -- Udhaar bill: take it (and anything paid with it) off the customer's khata.
+  if to_regprocedure('private.pos_ledger_cancel_bill(uuid)') is not null then
+    perform private.pos_ledger_cancel_bill(p_id);
+  end if;
   insert into public.audit_log (actor, action, entity, entity_id, details)
   values (auth.uid(), 'cancel', 'pos_bills', p_id::text, jsonb_build_object('bill_no', b.bill_no, 'total_paise', b.total_paise, 'reason', p_reason));
   return jsonb_build_object('ok', true, 'bill', private.pos_bill_json(p_id));
@@ -283,6 +311,7 @@ declare
   v_from timestamptz;
   v_to timestamptz;
   v jsonb;
+  v2 jsonb;
 begin
   if not public.is_team_member() then
     raise exception 'Not allowed' using errcode = '42501';
@@ -302,9 +331,23 @@ begin
     'tax_paise', coalesce(sum(tax_paise) filter (where status = 'done'), 0),
     'cash_paise', coalesce(sum(total_paise) filter (where status = 'done' and payment_mode = 'cash'), 0),
     'upi_paise', coalesce(sum(total_paise) filter (where status = 'done' and payment_mode = 'upi'), 0),
-    'card_paise', coalesce(sum(total_paise) filter (where status = 'done' and payment_mode = 'card'), 0))
+    'card_paise', coalesce(sum(total_paise) filter (where status = 'done' and payment_mode = 'card'), 0),
+    'credit_paise', coalesce(sum(total_paise) filter (where status = 'done' and payment_mode = 'credit'), 0))
   into v
   from public.pos_bills where billed_at >= v_from and billed_at < v_to;
+
+  -- Udhaar money received today (paid with a bill or later), by mode.
+  if to_regclass('public.customer_ledger') is not null then
+    execute $q$
+      select jsonb_build_object(
+        'received_cash_paise', coalesce(sum(-amount_paise) filter (where mode = 'cash'), 0),
+        'received_upi_paise', coalesce(sum(-amount_paise) filter (where mode = 'upi'), 0),
+        'received_card_paise', coalesce(sum(-amount_paise) filter (where mode = 'card'), 0))
+      from public.customer_ledger
+      where kind = 'payment' and status = 'done' and at >= $1 and at < $2 $q$
+      into v2 using v_from, v_to;
+    v := v || coalesce(v2, '{}'::jsonb);
+  end if;
 
   return v || jsonb_build_object('gst', coalesce((
     select jsonb_agg(jsonb_build_object('rate', i.gst_rate, 'taxable_paise', sum_taxable, 'tax_paise', sum_tax) order by i.gst_rate)
@@ -314,9 +357,9 @@ begin
           group by i.gst_rate) i), '[]'::jsonb));
 end $$;
 
-revoke execute on function public.pos_create_bill(uuid, jsonb, text, integer, text, text, timestamptz) from public, anon;
+revoke execute on function public.pos_create_bill(uuid, jsonb, text, integer, text, text, timestamptz, integer, text) from public, anon;
 revoke execute on function public.pos_cancel_bill(uuid, text) from public, anon;
 revoke execute on function public.pos_day_summary(date) from public, anon;
-grant execute on function public.pos_create_bill(uuid, jsonb, text, integer, text, text, timestamptz) to authenticated;
+grant execute on function public.pos_create_bill(uuid, jsonb, text, integer, text, text, timestamptz, integer, text) to authenticated;
 grant execute on function public.pos_cancel_bill(uuid, text) to authenticated;
 grant execute on function public.pos_day_summary(date) to authenticated;
