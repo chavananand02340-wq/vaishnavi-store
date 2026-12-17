@@ -60,3 +60,4 @@ do $$ begin if to_regprocedure('public.pos_list_stock_docs(date, date, text)') i
 do $$ begin if to_regprocedure('public.pos_list_parties()') is not null then execute 'grant execute on function public.pos_list_parties() to authenticated'; end if; end $$;
 do $$ begin if to_regprocedure('public.pos_gst_report(date, date)') is not null then execute 'grant execute on function public.pos_gst_report(date, date) to authenticated'; end if; end $$;
 do $$ begin if to_regprocedure('public.pos_item_profit(date, date, integer)') is not null then execute 'grant execute on function public.pos_item_profit(date, date, integer) to authenticated'; end if; end $$;
+do $$ begin if to_regprocedure('public.pos_gst_registers(date, date)') is not null then execute 'grant execute on function public.pos_gst_registers(date, date) to authenticated'; end if; end $$;

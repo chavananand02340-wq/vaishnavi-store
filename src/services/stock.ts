@@ -31,6 +31,8 @@ export type StockDoc = {
   tax_paise: number;
   total_paise: number;
   notes: string | null;
+  party_gstin?: string | null;
+  igst?: boolean;
   status: "done" | "cancelled";
   cancel_reason: string | null;
   items: StockDocItem[];
@@ -88,8 +90,8 @@ export async function listParties(): Promise<Party[]> {
 
 // ---------- Reports ----------
 
-import type { GstReport, ProfitReport } from "@/types/reports";
-export type { GstReport, ProfitReport, ProfitRow, RateRow } from "@/types/reports";
+import type { GstRegisters, GstReport, ProfitReport } from "@/types/reports";
+export type { GstRegisters, GstReport, HsnRow, ProfitReport, ProfitRow, RateRow } from "@/types/reports";
 
 export async function gstReport(from: string, to: string): Promise<GstReport> {
   return unwrap(await supabase().rpc("pos_gst_report", { p_from: from, p_to: to }), "Couldn't load the GST report.") as GstReport;
@@ -97,4 +99,9 @@ export async function gstReport(from: string, to: string): Promise<GstReport> {
 
 export async function itemProfit(from: string, to: string, limit = 500): Promise<ProfitReport> {
   return unwrap(await supabase().rpc("pos_item_profit", { p_from: from, p_to: to, p_limit: limit }), "Couldn't load item profit.") as ProfitReport;
+}
+
+/** Bill-by-bill lists for the Excel (counter bills, delivered website orders, purchases). */
+export async function gstRegisters(from: string, to: string): Promise<GstRegisters> {
+  return unwrap(await supabase().rpc("pos_gst_registers", { p_from: from, p_to: to }), "Couldn't load the bill registers.") as GstRegisters;
 }

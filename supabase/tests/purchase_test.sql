@@ -57,10 +57,22 @@ select pg_temp.check(
 
 -- challans --------------------------------------------------------------------
 select pg_temp.check(
+  (select r ->> 'ok' = 'false' and r ->> 'message' like '%Tata Salt 1kg: stock 15, entered 20%'
+   from public.pos_save_stock_doc(gen_random_uuid(), 'challan_out',
+     jsonb_build_array(jsonb_build_object('variant_id', :'salt', 'qty', 20)), 'New Party Ltd') r),
+  'challan out more than stock is refused with the item and stock');
+select pg_temp.check(
+  public.pos_save_stock_doc(gen_random_uuid(), 'challan_out',
+     jsonb_build_array(jsonb_build_object('variant_id', :'salt', 'qty', 10), jsonb_build_object('variant_id', :'salt', 'qty', 10))) ->> 'ok' = 'false',
+  'same item on two lines is added up before checking stock');
+select pg_temp.check((select stock_qty from public.product_variants where sku = '1002') = 15, 'refused challan changed no stock');
+select pg_temp.check(not exists (select 1 from public.parties where name = 'New Party Ltd'), 'refused entry created no supplier');
+select pg_temp.check((select count(*) from public.stock_docs) = 1, 'refused entries saved no document');
+select pg_temp.check(
   (public.pos_save_stock_doc('f0000000-0000-0000-0000-000000000002', 'challan_out',
-     jsonb_build_array(jsonb_build_object('variant_id', :'salt', 'qty', 20)), null, null, null, null, 'damaged') ->> 'ok')::boolean,
-  'challan out saved without rate');
-select pg_temp.check((select stock_qty from public.product_variants where sku = '1002') = 0, 'challan out takes stock (not below 0)');
+     jsonb_build_array(jsonb_build_object('variant_id', :'salt', 'qty', 15)), null, null, null, null, 'damaged') ->> 'ok')::boolean,
+  'challan out of exactly the stock is saved without rate');
+select pg_temp.check((select stock_qty from public.product_variants where sku = '1002') = 0, 'challan out takes stock to 0');
 select pg_temp.check(
   (public.pos_save_stock_doc('f0000000-0000-0000-0000-000000000003', 'challan_in',
      jsonb_build_array(jsonb_build_object('variant_id', :'salt', 'qty', 7)), 'Shree Traders') ->> 'ok')::boolean,
@@ -73,6 +85,20 @@ select pg_temp.check((select stock_qty from public.product_variants where sku = 
 select pg_temp.check(jsonb_array_length(public.pos_list_stock_docs(current_date, current_date)) = 3, 'list shows today''s documents');
 select pg_temp.check(jsonb_array_length(public.pos_list_stock_docs(current_date, current_date, 'purchase')) = 1, 'list filters by kind');
 select pg_temp.check(jsonb_array_length(public.pos_list_parties()) = 1, 'supplier list');
+
+-- IGST: supplier from another state --------------------------------------------
+reset role;
+update public.store_settings set gstin = '27ABCDE1234F1Z5';
+set role authenticated;
+set request.jwt.claim.sub = '11111111-1111-1111-1111-111111111111';
+select pg_temp.check(
+  (public.pos_save_stock_doc('f0000000-0000-0000-0000-000000000009', 'purchase',
+     jsonb_build_array(jsonb_build_object('variant_id', :'salt', 'qty', 5, 'rate_paise', 2000, 'gst_rate', 5)), 'Indore Foods', '23ZZZZZ0000Z1Z5') -> 'doc' ->> 'igst')::boolean,
+  'supplier GSTIN from another state (23 vs 27) → IGST');
+select pg_temp.check(
+  not (public.pos_save_stock_doc(gen_random_uuid(), 'purchase',
+     jsonb_build_array(jsonb_build_object('variant_id', :'salt', 'qty', 1, 'rate_paise', 2000)), 'Shree Traders', '27AAAAA0000A1Z5') -> 'doc' ->> 'igst')::boolean,
+  'same state → CGST + SGST');
 
 -- sale after purchase: cost recorded, profit report --------------------------------
 select public.pos_create_bill('e0000000-0000-0000-0000-000000000001',
@@ -89,16 +115,45 @@ select pg_temp.check(
   (select (r -> 'counter' ->> 'bills')::int = 1 and (r -> 'counter' ->> 'total_paise')::int = 10000
       and (r -> 'sales_by_rate' -> 0 ->> 'rate')::numeric = 18
       and (r -> 'hsn' -> 0 ->> 'hsn') = '1905' and (r -> 'hsn' -> 0 ->> 'qty')::int = 4
-      and (r -> 'purchases' ->> 'tax_paise')::int = 8640
-      and jsonb_array_length(r -> 'purchases_by_rate') = 2
+      and (r -> 'purchases' ->> 'tax_paise')::int = 8640 + 500 + 100  -- IGST salt 5% + same-state salt 5%
+      and (r -> 'purchases' ->> 'igst_paise')::int = 500
+      and jsonb_array_length(r -> 'purchases_by_rate') = 3
    from public.pos_gst_report(current_date, current_date) r),
   'GST report: counter by rate, HSN, purchase GST');
 select pg_temp.check(pg_temp.fails($$select public.pos_gst_report(current_date, current_date - 1)$$), 'bad period refused');
+
+-- website orders: GST % kept from order time, coupon shared over lines, delivery separate ----
+reset role;
+insert into public.orders (id, idempotency_key, customer_name, phone, address_line, pincode, subtotal_paise, delivery_fee_paise,
+  discount_paise, total_paise, payment_method, status, settings_snapshot, delivered_at)
+values ('a1000000-0000-0000-0000-000000000001', gen_random_uuid(), 'Ravi', '9876543210', 'House 12 Main Rd', '442001',
+  11800, 3000, 1180, 13620, 'cod', 'delivered', '{}', now());
+insert into public.order_items (order_id, variant_id, product_name, variant_label, unit_price_paise, qty, line_total_paise)
+values ('a1000000-0000-0000-0000-000000000001', :'parle', 'Parle-G', '250 g', 2950, 4, 11800);
+select pg_temp.check((select gst_rate = 18 and hsn_code = '1905' and gst_from_order from public.order_items where order_id = 'a1000000-0000-0000-0000-000000000001'),
+  'order line keeps GST % and HSN at order time');
+update public.product_variants set gst_rate = 5 where sku = '1001';  -- GST % changes later
+set role authenticated;
+set request.jwt.claim.sub = '11111111-1111-1111-1111-111111111111';
+select pg_temp.check(
+  (select (r -> 'online' ->> 'orders')::int = 1 and (r -> 'online' ->> 'delivery_paise')::int = 3000
+      and (r -> 'online_by_rate' -> 0 ->> 'rate')::numeric = 18
+      and (r -> 'online_by_rate' -> 0 ->> 'taxable_paise')::int = 9000      -- (11800 − 1180 coupon) / 1.18
+      and (r -> 'online_by_rate' -> 0 ->> 'tax_paise')::int = 1620
+      and (r -> 'online_hsn' -> 0 ->> 'hsn') = '1905'
+   from public.pos_gst_report(current_date, current_date) r),
+  'website GST uses the order-time rate, after the coupon; delivery shown apart');
+select pg_temp.check(
+  (select jsonb_array_length(r -> 'bills') = 1 and jsonb_array_length(r -> 'orders') = 1 and jsonb_array_length(r -> 'purchases') = 3
+      and (r -> 'purchases' -> 1 ->> 'igst')::boolean and not (r -> 'purchases' -> 2 ->> 'igst')::boolean
+   from public.pos_gst_registers(current_date, current_date) r),
+  'registers list every bill, order and purchase');
 
 -- staff -------------------------------------------------------------------
 set request.jwt.claim.sub = '22222222-2222-2222-2222-222222222222';
 select pg_temp.check(pg_temp.fails($$select public.pos_save_stock_doc(gen_random_uuid(), 'challan_in', '[]')$$), 'staff cannot enter purchases');
 select pg_temp.check(pg_temp.fails($$select public.pos_gst_report(current_date, current_date)$$), 'staff cannot see GST report');
 select pg_temp.check(pg_temp.fails($$select public.pos_item_profit(current_date, current_date)$$), 'staff cannot see profit');
+select pg_temp.check(pg_temp.fails($$select public.pos_gst_registers(current_date, current_date)$$), 'staff cannot see registers');
 select pg_temp.check((select count(*) from public.stock_docs) = 0, 'staff cannot read purchase documents');
 reset role;

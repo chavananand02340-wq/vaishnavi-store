@@ -3,7 +3,7 @@ import { strToU8, zipSync } from "fflate";
 import { addItem, billBreakup, buildIndex, financialYear, mergeItems, parseRupees, periodPreset, searchItems, stockTotals, type PosItem } from "@/lib/pos";
 import { buildImportRows, guessMapping, parseCsv, readXlsx, toTable } from "@/lib/pos-import";
 import { buildXlsx } from "@/lib/xlsx";
-import { buildReportSheets } from "@/lib/gst-report";
+import { buildReportSheets, splitTax } from "@/lib/gst-report";
 
 const item = (o: Partial<PosItem>): PosItem => ({
   id: "v1", pid: "p1", n: "Item", nl: null, l: "1 pc", b: null, c: null, p: 1000, m: null, s: 5, h: null, g: 0, w: false, t: "2026-01-01T00:00:00Z", ...o,
@@ -142,24 +142,41 @@ describe("purchases", () => {
 });
 
 describe("report Excel", () => {
-  it("summary works out GST payable and splits CGST/SGST", () => {
-    const sheets = buildReportSheets(
-      {
-        from: "2026-12-01", to: "2026-12-31",
-        counter: { bills: 1, cancelled: 0, total_paise: 10000, discount_paise: 0, round_off_paise: 0, cash_paise: 10000, upi_paise: 0, card_paise: 0 },
-        sales_by_rate: [{ rate: 18, taxable_paise: 8475, tax_paise: 1525 }],
-        hsn: [{ hsn: "1905", rate: 18, qty: 4, taxable_paise: 8475, tax_paise: 1525 }],
-        online: { orders: 0, items_paise: 0, taxable_paise: 0, by_rate: [] },
-        purchases: { docs: 1, taxable_paise: 71000, tax_paise: 8640, total_paise: 79640 },
-        purchases_by_rate: [{ rate: 18, taxable_paise: 48000, tax_paise: 8640 }],
-      },
-      { rows: [{ variant_id: "v", name: "Parle-G", label: "250 g", qty: 4, sales_paise: 8475, cost_paise: 8000, costed_sales_paise: 8475, missing_cost: false }], totals: { sales_paise: 8475, cost_paise: 8000, costed_sales_paise: 8475 } },
-      "Vaishnavi Store",
-    );
-    expect(sheets.map((s) => s.name)).toEqual(["Summary", "Counter GST by rate", "HSN summary", "Website GST estimate", "Purchase GST by rate", "Item profit"]);
+  const g = {
+    from: "2026-12-01", to: "2026-12-31",
+    counter: { bills: 1, cancelled: 0, total_paise: 10000, discount_paise: 0, round_off_paise: 0, cash_paise: 10000, upi_paise: 0, card_paise: 0 },
+    sales_by_rate: [{ rate: 18, taxable_paise: 8475, tax_paise: 1525 }],
+    hsn: [{ hsn: "1905", rate: 18, qty: 4, taxable_paise: 8475, tax_paise: 1525 }],
+    online: { orders: 1, items_paise: 11800, discount_paise: 1180, delivery_paise: 3000, total_paise: 13620 },
+    online_by_rate: [{ rate: 18, taxable_paise: 9000, tax_paise: 1620, estimated_lines: 0 }],
+    online_hsn: [{ hsn: "1905", rate: 18, qty: 4, taxable_paise: 9000, tax_paise: 1620 }],
+    purchases: { docs: 2, taxable_paise: 81000, tax_paise: 9140, igst_paise: 500, total_paise: 90140 },
+    purchases_by_rate: [{ rate: 5, taxable_paise: 10000, tax_paise: 500, igst_paise: 500 }, { rate: 18, taxable_paise: 48000, tax_paise: 8640, igst_paise: 0 }],
+  };
+  const reg = {
+    bills: [{ no: 1, at: "2026-12-17T09:00:00Z", customer: "Ravi", phone: "9876543210", payment: "cash", status: "done", taxable_paise: 8475, tax_paise: 1525, discount_paise: 0, round_off_paise: 0, total_paise: 10000 }],
+    orders: [{ no: 1013, at: "2026-12-17T10:00:00Z", customer: "Asha", phone: "9876543211", payment: "cod", discount_paise: 1180, delivery_paise: 3000, total_paise: 13620 }],
+    purchases: [{ no: 1, at: "2026-12-17T08:00:00Z", supplier: "Indore Foods", gstin: "23ZZZZZ0000Z1Z5", bill_no: "IF/9", bill_date: "2026-12-16", igst: true, status: "done", taxable_paise: 10000, tax_paise: 500, total_paise: 10500 }],
+  };
+  const profit = { rows: [{ variant_id: "v", name: "Parle-G", label: "250 g", qty: 4, sales_paise: 8475, cost_paise: 8000, costed_sales_paise: 8475, missing_cost: false }], totals: { sales_paise: 8475, cost_paise: 8000, costed_sales_paise: 8475 } };
+
+  it("sheets, GST payable and CGST/SGST/IGST split", () => {
+    const sheets = buildReportSheets(g, profit, "Vaishnavi Store", reg);
+    expect(sheets.map((s) => s.name)).toEqual([
+      "Summary", "Counter GST by rate", "Website GST by rate", "HSN counter", "HSN website", "Purchase GST by rate",
+      "Counter bill register", "Website order register", "Purchase register", "Item profit",
+    ]);
     const payable = sheets[0].rows.find((r) => typeof r[0] === "object" && r[0] && "v" in r[0] && String(r[0].v).startsWith("Approx"))!;
-    expect(payable[1]).toEqual({ v: (1525 - 8640) / 100, style: "total" });
-    expect(sheets[1].rows[1]).toEqual(["18%", { v: 84.75, style: "money" }, { v: 7.62, style: "money" }, { v: 7.63, style: "money" }, { v: 15.25, style: "money" }, { v: 100, style: "money" }]);
-    expect(sheets[5].rows[1][6]).toBe(5.6);
+    expect(payable[1]).toEqual({ v: (1525 + 1620 - 9140) / 100, style: "total" });
+    expect(sheets[1].rows[1].slice(0, 6)).toEqual(["18%", { v: 84.75, style: "money" }, { v: 7.62, style: "money" }, { v: 7.63, style: "money" }, { v: 0, style: "money" }, { v: 15.25, style: "money" }]);
+    // 5% purchase from another state: all IGST
+    expect(sheets[5].rows[1].slice(2, 5)).toEqual([{ v: 0, style: "money" }, { v: 0, style: "money" }, { v: 5, style: "money" }]);
+    expect(sheets[8].rows[1][10]).toEqual({ v: 5, style: "money" });
+    expect(sheets[6].rows[1][0]).toBe("C-1");
+    expect(sheets[9].rows[1][6]).toBe(5.6);
+  });
+  it("splitTax", () => {
+    expect(splitTax(1525)).toEqual({ cgst: 762, sgst: 763, igst: 0 });
+    expect(splitTax(500, 500)).toEqual({ cgst: 0, sgst: 0, igst: 500 });
   });
 });

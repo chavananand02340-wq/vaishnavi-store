@@ -1,9 +1,40 @@
 -- Vaishnavi Store setup — part 31: GST / HSN and item-wise profit reports (owner)
 -- Run in Supabase → SQL Editor. Safe to run again.
+--
+-- Counter bills: GST rate and taxable value are saved on each line when billed (exact).
+-- Website orders: each order line now keeps the item's GST % and HSN from the moment the
+--   order was placed. Orders placed before this part was run got the item's GST % at that
+--   time (marked gst_from_order = false and counted as "estimated" in the report).
+--   Coupon discounts are shared over the lines by value before working out GST.
+--   Delivery charges are shown separately (ask your CA how to treat them).
+-- Purchases: IGST when the supplier's GSTIN is from another state, else CGST + SGST.
 
--- One period (India dates, both days included). Counter bills are exact (GST worked
--- out per line when billed). Website orders use each item's current GST % and ignore
--- coupons/delivery fee, so treat them as an estimate and check with your CA.
+alter table public.order_items add column if not exists gst_rate numeric(5,2);
+alter table public.order_items add column if not exists hsn_code text;
+alter table public.order_items add column if not exists gst_from_order boolean not null default true;
+
+create or replace function private.tg_order_item_gst()
+returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  if new.gst_rate is null then
+    select v.gst_rate, v.hsn_code into new.gst_rate, new.hsn_code
+    from public.product_variants v where v.id = new.variant_id;
+    new.gst_rate := coalesce(new.gst_rate, 0);
+  end if;
+  return new;
+end $$;
+revoke all on function private.tg_order_item_gst() from public, anon, authenticated;
+drop trigger if exists order_items_gst on public.order_items;
+create trigger order_items_gst before insert on public.order_items
+  for each row execute function private.tg_order_item_gst();
+
+-- One-time fill for orders placed before this part (only rows still empty; safe to re-run).
+update public.order_items oi
+   set gst_rate = coalesce(v.gst_rate, 0), hsn_code = v.hsn_code, gst_from_order = false
+  from public.order_items x
+  left join public.product_variants v on v.id = x.variant_id
+ where x.id = oi.id and oi.gst_rate is null;
+
 create or replace function public.pos_gst_report(p_from date, p_to date)
 returns jsonb language plpgsql stable security definer set search_path = '' as $$
 declare
@@ -45,32 +76,50 @@ begin
             group by 1, 2) x), '[]'::jsonb),
     'online', (
       select jsonb_build_object(
-        'orders', count(distinct o.id),
-        'items_paise', coalesce(sum(oi.line_total_paise), 0),
-        'taxable_paise', coalesce(sum(round(oi.line_total_paise * 100.0 / (100 + coalesce(v.gst_rate, 0)))), 0)::bigint,
-        'by_rate', coalesce((
-          select jsonb_agg(jsonb_build_object('rate', rate, 'taxable_paise', taxable, 'tax_paise', total - taxable) order by rate)
-          from (select coalesce(v2.gst_rate, 0) as rate, sum(oi2.line_total_paise)::bigint as total,
-                       sum(round(oi2.line_total_paise * 100.0 / (100 + coalesce(v2.gst_rate, 0))))::bigint as taxable
-                from public.orders o2
-                join public.order_items oi2 on oi2.order_id = o2.id and not oi2.is_unavailable
-                left join public.product_variants v2 on v2.id = oi2.variant_id
-                where o2.status <> 'cancelled' and o2.created_at >= v_from and o2.created_at < v_to
-                group by 1) r), '[]'::jsonb))
-      from public.orders o
-      join public.order_items oi on oi.order_id = o.id and not oi.is_unavailable
-      left join public.product_variants v on v.id = oi.variant_id
-      where o.status <> 'cancelled' and o.created_at >= v_from and o.created_at < v_to),
+        'orders', count(*),
+        'items_paise', coalesce(sum(items), 0),
+        'discount_paise', coalesce(sum(discount_paise), 0),
+        'delivery_paise', coalesce(sum(delivery_fee_paise), 0),
+        'total_paise', coalesce(sum(total_paise), 0))
+      from (select o.id, o.discount_paise, o.delivery_fee_paise, o.total_paise,
+                   (select coalesce(sum(i.line_total_paise), 0) from public.order_items i where i.order_id = o.id and not i.is_unavailable) as items
+            from public.orders o
+            where o.status = 'delivered' and o.delivered_at >= v_from and o.delivered_at < v_to) q),
+    'online_by_rate', coalesce((
+      select jsonb_agg(jsonb_build_object('rate', rate, 'taxable_paise', taxable, 'tax_paise', net - taxable, 'estimated_lines', est) order by rate)
+      from (select rate, sum(net)::bigint as net, sum(round(net * 100.0 / (100 + rate)))::bigint as taxable,
+                   count(*) filter (where not from_order) as est
+            from (select coalesce(i.gst_rate, 0) as rate, i.gst_from_order as from_order,
+                         i.line_total_paise - case when sum(i.line_total_paise) over (partition by o.id) > 0
+                           then round(o.discount_paise * i.line_total_paise::numeric / sum(i.line_total_paise) over (partition by o.id))
+                           else 0 end as net
+                  from public.orders o
+                  join public.order_items i on i.order_id = o.id and not i.is_unavailable
+                  where o.status = 'delivered' and o.delivered_at >= v_from and o.delivered_at < v_to) l
+            group by rate) r), '[]'::jsonb),
+    'online_hsn', coalesce((
+      select jsonb_agg(jsonb_build_object('hsn', hsn, 'rate', rate, 'qty', qty, 'taxable_paise', taxable, 'tax_paise', net - taxable) order by hsn, rate)
+      from (select coalesce(i.hsn_code, '') as hsn, coalesce(i.gst_rate, 0) as rate, sum(i.qty)::bigint as qty,
+                   sum(i.net)::bigint as net, sum(round(i.net * 100.0 / (100 + coalesce(i.gst_rate, 0))))::bigint as taxable
+            from (select i.*, i.line_total_paise - case when sum(i.line_total_paise) over (partition by o.id) > 0
+                           then round(o.discount_paise * i.line_total_paise::numeric / sum(i.line_total_paise) over (partition by o.id))
+                           else 0 end as net
+                  from public.orders o
+                  join public.order_items i on i.order_id = o.id and not i.is_unavailable
+                  where o.status = 'delivered' and o.delivered_at >= v_from and o.delivered_at < v_to) i
+            group by 1, 2) h), '[]'::jsonb),
     'purchases', (
       select jsonb_build_object(
         'docs', count(*),
         'taxable_paise', coalesce(sum(taxable_paise), 0),
         'tax_paise', coalesce(sum(tax_paise), 0),
+        'igst_paise', coalesce(sum(tax_paise) filter (where igst), 0),
         'total_paise', coalesce(sum(total_paise), 0))
       from public.stock_docs where kind = 'purchase' and status = 'done' and doc_date >= v_from and doc_date < v_to),
     'purchases_by_rate', coalesce((
-      select jsonb_agg(jsonb_build_object('rate', rate, 'taxable_paise', taxable, 'tax_paise', tax) order by rate)
-      from (select i.gst_rate as rate, sum(i.taxable_paise)::bigint as taxable, sum(i.tax_paise)::bigint as tax
+      select jsonb_agg(jsonb_build_object('rate', rate, 'taxable_paise', taxable, 'tax_paise', tax, 'igst_paise', igst) order by rate)
+      from (select i.gst_rate as rate, sum(i.taxable_paise)::bigint as taxable, sum(i.tax_paise)::bigint as tax,
+                   coalesce(sum(i.tax_paise) filter (where d.igst), 0)::bigint as igst
             from public.stock_doc_items i join public.stock_docs d on d.id = i.doc_id
             where d.kind = 'purchase' and d.status = 'done' and d.doc_date >= v_from and d.doc_date < v_to
             group by i.gst_rate) x), '[]'::jsonb)
@@ -112,6 +161,39 @@ begin
       where b.status = 'done' and b.billed_at >= v_from and b.billed_at < v_to));
 end $$;
 
+-- Bill-by-bill registers for the CA: counter bills, delivered website orders, purchases.
+create or replace function public.pos_gst_registers(p_from date, p_to date)
+returns jsonb language plpgsql stable security definer set search_path = '' as $$
+declare
+  v_from timestamptz := p_from::timestamp at time zone 'Asia/Kolkata';
+  v_to timestamptz := (p_to + 1)::timestamp at time zone 'Asia/Kolkata';
+begin
+  if not public.is_owner() then
+    raise exception 'Not allowed' using errcode = '42501';
+  end if;
+  if p_from is null or p_to is null or p_to < p_from or p_to - p_from > 400 then
+    raise exception 'Choose a period of up to 13 months' using errcode = '22023';
+  end if;
+  return jsonb_build_object(
+    'bills', coalesce((
+      select jsonb_agg(jsonb_build_object('no', b.bill_no, 'at', b.billed_at, 'customer', b.customer_name, 'phone', b.phone,
+               'payment', b.payment_mode, 'status', b.status, 'taxable_paise', b.taxable_paise, 'tax_paise', b.tax_paise,
+               'discount_paise', b.discount_paise, 'round_off_paise', b.round_off_paise, 'total_paise', b.total_paise) order by b.bill_no)
+      from public.pos_bills b where b.billed_at >= v_from and b.billed_at < v_to), '[]'::jsonb),
+    'orders', coalesce((
+      select jsonb_agg(jsonb_build_object('no', o.order_no, 'at', o.delivered_at, 'customer', o.customer_name, 'phone', o.phone,
+               'payment', o.payment_method, 'discount_paise', o.discount_paise, 'delivery_paise', o.delivery_fee_paise,
+               'total_paise', o.total_paise) order by o.order_no)
+      from public.orders o where o.status = 'delivered' and o.delivered_at >= v_from and o.delivered_at < v_to), '[]'::jsonb),
+    'purchases', coalesce((
+      select jsonb_agg(jsonb_build_object('no', d.doc_no, 'at', d.doc_date, 'supplier', d.party_name, 'gstin', d.party_gstin,
+               'bill_no', d.ref_no, 'bill_date', d.ref_date, 'igst', d.igst, 'status', d.status,
+               'taxable_paise', d.taxable_paise, 'tax_paise', d.tax_paise, 'total_paise', d.total_paise) order by d.doc_no)
+      from public.stock_docs d where d.kind = 'purchase' and d.doc_date >= v_from and d.doc_date < v_to), '[]'::jsonb));
+end $$;
+
+revoke execute on function public.pos_gst_registers(date, date) from public, anon;
+grant execute on function public.pos_gst_registers(date, date) to authenticated;
 revoke execute on function public.pos_gst_report(date, date) from public, anon;
 revoke execute on function public.pos_item_profit(date, date, integer) from public, anon;
 grant execute on function public.pos_gst_report(date, date) to authenticated;

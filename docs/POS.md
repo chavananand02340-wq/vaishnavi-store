@@ -55,7 +55,9 @@ Billing chalti rehti hai. Bill computer pe save hota hai, "OFF-xxxx" number ke s
 
 - **Purchase:** supplier ka bill. Supplier ka naam zaroori hai, GSTIN aur bill no. optional. Items scan/search karo, qty aur **rate bina GST** daalo (jaise supplier bill pe hota hai), GST % chuno. Stock badhta hai aur purchase rate save hota hai (profit isi se nikalta hai). MRP ya sale rate badla ho toh "New MRP / New sale rate" bhar do, item pe update ho jayega.
 - **Challan in:** maal aaya par bill baad me aayega. Stock badhta hai, rate optional.
-- **Challan out:** maal wapas gaya, kharab hua ya dusri jagah bheja. Stock ghat-ta hai (0 se neeche nahi).
+- **Challan out:** maal wapas gaya, kharab hua ya dusri jagah bheja. Stock ghat-ta hai. System ke stock se zyada quantity ho toh entry save nahi hoti (ek item kai lines me ho toh jod ke check hota hai). Pehle Items & stock me sahi stock bharo.
+- Koi bhi line galat ho toh poori entry save nahi hoti: na stock badalta hai, na supplier banta hai, na adhoora document. Ek entry do baar save nahi hoti.
+- Supplier ka GSTIN dusre state ka ho (pehle 2 number shop ke GSTIN se alag) toh GST **IGST** me jata hai, warna CGST + SGST.
 - Galat entry ho toh entry kholke **Cancel** karo, stock ulta ho jata hai.
 
 ## Reports (Admin → Reports & GST, sirf owner)
@@ -67,7 +69,10 @@ Today / This month / Last month / This FY ya apni dates chuno.
 - **Item-wise profit:** bikri (bina GST) − purchase rate. Jin items ka purchase rate nahi hai, unka profit "no rate" dikhta hai.
 - **Excel** button: saari sheets ek file me, CA ko bhejne ke liye.
 
-Website orders ka GST andaaza hai (item ka abhi ka GST %, coupon/delivery alag), counter ka exact hai. File karne se pehle CA se check karwao.
+- Counter ka GST har bill line pe bill ke waqt save hota hai (exact).
+- Website orders: sirf **delivered** orders, delivery date se. Har order line pe order ke waqt ka GST % aur HSN save hota hai. Coupon discount lines me baant ke GST nikalta hai. **Delivery charge** alag dikhta hai (uska GST treatment CA se poochho). Is update se pehle ke orders me item ka us din ka GST % bhara gaya hai, report me "older order lines" likha aata hai.
+- Excel me registers bhi hain: har counter bill, har delivered website order, har purchase (supplier, GSTIN, bill no., CGST/SGST/IGST).
+- File karne se pehle CA se check karwao.
 
 ## Storage (free plan)
 

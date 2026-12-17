@@ -285,9 +285,16 @@ const server = http.createServer(async (req, res) => {
       counter: { bills: 42, cancelled: 1, total_paise: 1864500, discount_paise: 3500, round_off_paise: -120, cash_paise: 1102000, upi_paise: 652500, card_paise: 110000 },
       sales_by_rate: [{ rate: 0, taxable_paise: 412000, tax_paise: 0 }, { rate: 5, taxable_paise: 501905, tax_paise: 25095 }, { rate: 12, taxable_paise: 210714, tax_paise: 25286 }, { rate: 18, taxable_paise: 582627, tax_paise: 104873 }],
       hsn: [{ hsn: "1905", rate: 18, qty: 210, taxable_paise: 320339, tax_paise: 57661 }, { hsn: "0713", rate: 5, qty: 64, taxable_paise: 501905, tax_paise: 25095 }, { hsn: "2501", rate: 0, qty: 120, taxable_paise: 336000, tax_paise: 0 }, { hsn: "", rate: 18, qty: 31, taxable_paise: 262288, tax_paise: 47212 }],
-      online: { orders: 17, items_paise: 742300, taxable_paise: 690200, by_rate: [{ rate: 5, taxable_paise: 380952, tax_paise: 19048 }, { rate: 18, taxable_paise: 309248, tax_paise: 33052 }] },
-      purchases: { docs: 6, taxable_paise: 1250000, tax_paise: 141000, total_paise: 1391000 },
-      purchases_by_rate: [{ rate: 5, taxable_paise: 700000, tax_paise: 35000 }, { rate: 18, taxable_paise: 550000, tax_paise: 99000 }, { rate: 12, taxable_paise: 58333, tax_paise: 7000 }],
+      online: { orders: 17, items_paise: 742300, discount_paise: 5200, delivery_paise: 12000, total_paise: 749100 },
+      online_by_rate: [{ rate: 5, taxable_paise: 380952, tax_paise: 19048, estimated_lines: 6 }, { rate: 18, taxable_paise: 307040, tax_paise: 30060, estimated_lines: 0 }],
+      online_hsn: [{ hsn: "0713", rate: 5, qty: 40, taxable_paise: 380952, tax_paise: 19048 }, { hsn: "1905", rate: 18, qty: 52, taxable_paise: 307040, tax_paise: 30060 }],
+      purchases: { docs: 6, taxable_paise: 1250000, tax_paise: 141000, igst_paise: 35000, total_paise: 1391000 },
+      purchases_by_rate: [{ rate: 5, taxable_paise: 700000, tax_paise: 35000, igst_paise: 35000 }, { rate: 12, taxable_paise: 58333, tax_paise: 7000, igst_paise: 0 }, { rate: 18, taxable_paise: 550000, tax_paise: 99000, igst_paise: 0 }],
+    });
+    if (fn === "pos_gst_registers") return send(res, 200, {
+      bills: posBills.map((b) => ({ no: b.bill_no, at: b.billed_at, customer: b.customer_name, phone: b.phone, payment: b.payment_mode, status: b.status, taxable_paise: b.taxable_paise, tax_paise: b.tax_paise, discount_paise: b.discount_paise, round_off_paise: b.round_off_paise, total_paise: b.total_paise })),
+      orders: orders.filter((o) => o.status === "delivered").map((o) => ({ no: o.order_no, at: o.created_at, customer: o.customer_name, phone: o.phone, payment: o.payment_method, discount_paise: o.discount_paise, delivery_paise: o.delivery_fee_paise, total_paise: o.total_paise })),
+      purchases: stockDocs.filter((d) => d.kind === "purchase").map((d) => ({ no: d.doc_no, at: d.doc_date, supplier: d.party_name, gstin: null, bill_no: d.ref_no, bill_date: d.ref_date, igst: false, status: d.status, taxable_paise: d.taxable_paise, tax_paise: d.tax_paise, total_paise: d.total_paise })),
     });
     if (fn === "pos_item_profit") return send(res, 200, {
       rows: posItems.slice(0, 12).map((it, k) => ({ variant_id: it.id, name: it.n, label: it.l, qty: 40 - k * 3, sales_paise: Math.round((it.p * (40 - k * 3) * 100) / (100 + it.g)), cost_paise: k === 5 ? null : Math.round((it.p * 0.84 * (40 - k * 3) * 100) / (100 + it.g)), costed_sales_paise: k === 5 ? null : Math.round((it.p * (40 - k * 3) * 100) / (100 + it.g)), missing_cost: k === 5 })),

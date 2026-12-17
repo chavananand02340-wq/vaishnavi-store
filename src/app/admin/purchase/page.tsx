@@ -13,6 +13,7 @@ import { errorMessage } from "@/lib/errors";
 import { formatPaise, paiseToRupeesInput } from "@/lib/money";
 import { GST_RATES, istDay, parseRupees, STOCK_KINDS, stockTotals, type PosItem, type StockKind, type StockLine } from "@/lib/pos";
 import { istDate, istTime } from "@/lib/time";
+import { cachedShopInfo } from "@/services/pos";
 import { cancelStockDoc, listParties, listStockDocs, saveStockDoc, type DocDraft, type StockDoc } from "@/services/stock";
 
 const DRAFT_KEY = "vs-stock-draft";
@@ -58,9 +59,13 @@ function LineEditor({ l, kind, onChange, onRemove }: { l: StockLine; kind: Stock
           <p className="font-bold leading-tight">
             {l.name} {l.label && l.label !== "1 pc" && <span className="font-semibold text-muted">{l.label}</span>}
           </p>
-          <p className="text-[12.5px] text-muted">
-            Stock now {l.stock} → <b className="text-ink">{isIn ? l.stock + l.qty : Math.max(l.stock - l.qty, 0)}</b>
-          </p>
+          {!isIn && l.qty > l.stock ? (
+            <p className="text-[12.5px] font-bold text-rose-700">Only {l.stock} in stock: lower the quantity, or fix the stock in Items &amp; stock first.</p>
+          ) : (
+            <p className="text-[12.5px] text-muted">
+              Stock now {l.stock} → <b className="text-ink">{isIn ? l.stock + l.qty : l.stock - l.qty}</b>
+            </p>
+          )}
         </div>
         <button type="button" onClick={onRemove} className="-m-1 flex size-9 items-center justify-center rounded-lg text-rose-600 hover:bg-rose-50" aria-label={`Remove ${l.name}`}>
           <Icon name="x" className="size-5" strokeWidth={2.6} />
@@ -123,6 +128,7 @@ function DocRow({ d, onCancel }: { d: StockDoc; onCancel: (d: StockDoc) => void 
           <span className="flex flex-wrap items-center gap-2">
             <span className={`rounded-md px-1.5 py-0.5 text-[11.5px] font-extrabold ${KIND_STYLE[d.kind]}`}>{kindLabel(d.kind).toUpperCase()}</span>
             <span className="font-bold">#{d.doc_no}</span>
+            {d.igst && <span className="rounded-md bg-violet-100 px-1.5 py-0.5 text-[11.5px] font-extrabold text-violet-900">IGST</span>}
             {d.status === "cancelled" && <span className="rounded-md bg-rose-100 px-1.5 py-0.5 text-[11.5px] font-extrabold text-rose-800">CANCELLED</span>}
             <span className="text-[13px] text-muted">
               {istDate(d.doc_date)} {istTime(d.doc_date)}
@@ -190,6 +196,9 @@ export default function PurchasePage() {
   const docs = useAsync(() => listStockDocs(istDay(-range), istDay(0)), [range]);
   const totals = useMemo(() => stockTotals(d.lines), [d.lines]);
   const kind = STOCK_KINDS.find((k) => k.id === d.kind)!;
+  // Supplier from another state (GSTIN first 2 digits differ from the shop's): IGST instead of CGST + SGST.
+  const shopGstin = cachedShopInfo()?.gstin ?? null;
+  const igst = d.kind === "purchase" && /^\d{2}/.test(d.gstin) && !!shopGstin && d.gstin.slice(0, 2) !== shopGstin.slice(0, 2);
 
   function add(it: PosItem, qty: number) {
     setD((x) => {
@@ -213,6 +222,8 @@ export default function PurchasePage() {
     if (d.kind === "purchase" && !d.party.trim()) return toast("Write the supplier name.", "error");
     const noRate = d.kind === "purchase" ? d.lines.find((l) => !l.rate) : null;
     if (noRate) return toast(`Write the purchase rate for ${noRate.name}.`, "error");
+    const over = d.kind === "challan_out" ? d.lines.find((l) => l.qty > l.stock) : null;
+    if (over) return toast(`${over.name}: only ${over.stock} in stock.`, "error");
     setSaving(true);
     try {
       const doc = await saveStockDoc(d);
@@ -313,7 +324,7 @@ export default function PurchasePage() {
             <p className="flex justify-between"><span className="text-muted">Items</span><span>{totals.items} pcs</span></p>
             <p className="flex justify-between"><span className="text-muted">Without GST</span><span>{formatPaise(totals.taxable)}</span></p>
             {totals.gst.filter((g) => g.tax > 0).map((g) => (
-              <p key={g.rate} className="flex justify-between text-[13.5px]"><span className="text-muted">GST {g.rate}% (CGST + SGST)</span><span>{formatPaise(g.tax)}</span></p>
+              <p key={g.rate} className="flex justify-between text-[13.5px]"><span className="text-muted">GST {g.rate}% ({igst ? "IGST" : "CGST + SGST"})</span><span>{formatPaise(g.tax)}</span></p>
             ))}
             <p className="flex justify-between border-t border-line pt-2 text-[19px] font-extrabold"><span>Total</span><span>{formatPaise(totals.total)}</span></p>
           </div>

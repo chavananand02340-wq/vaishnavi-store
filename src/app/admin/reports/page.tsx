@@ -10,7 +10,8 @@ import { formatPaise } from "@/lib/money";
 import { periodPreset } from "@/lib/pos";
 import { buildXlsx, downloadXlsx } from "@/lib/xlsx";
 import { cachedShopInfo } from "@/services/pos";
-import { gstReport, itemProfit, type RateRow } from "@/services/stock";
+import { gstRegisters, gstReport, itemProfit, type HsnRow, type RateRow } from "@/services/stock";
+import { splitTax } from "@/lib/gst-report";
 
 const PRESETS = [
   { id: "today", label: "Today" },
@@ -20,10 +21,10 @@ const PRESETS = [
   { id: "fy", label: "This FY" },
 ] as const;
 
-const half = (t: number) => Math.floor(t / 2);
 
 function RateTable({ rows, empty }: { rows: RateRow[]; empty: string }) {
   if (!rows.length) return <p className="py-2 text-[14px] text-muted">{empty}</p>;
+  const hasIgst = rows.some((r) => Number(r.igst_paise ?? 0) > 0);
   const t = rows.reduce((a, r) => ({ taxable: a.taxable + Number(r.taxable_paise), tax: a.tax + Number(r.tax_paise) }), { taxable: 0, tax: 0 });
   return (
     <div className="overflow-x-auto">
@@ -34,25 +35,60 @@ function RateTable({ rows, empty }: { rows: RateRow[]; empty: string }) {
             <th className="py-1.5 text-right">Taxable</th>
             <th className="py-1.5 text-right">CGST</th>
             <th className="py-1.5 text-right">SGST</th>
+            {hasIgst && <th className="py-1.5 text-right">IGST</th>}
             <th className="py-1.5 text-right">Total tax</th>
           </tr>
         </thead>
         <tbody>
-          {rows.map((r) => (
-            <tr key={r.rate} className="border-t border-line">
-              <td className="py-1.5 font-semibold">{Number(r.rate)}%</td>
-              <td className="py-1.5 text-right">{formatPaise(Number(r.taxable_paise))}</td>
-              <td className="py-1.5 text-right">{formatPaise(half(Number(r.tax_paise)))}</td>
-              <td className="py-1.5 text-right">{formatPaise(Number(r.tax_paise) - half(Number(r.tax_paise)))}</td>
-              <td className="py-1.5 text-right font-semibold">{formatPaise(Number(r.tax_paise))}</td>
-            </tr>
-          ))}
+          {rows.map((r) => {
+            const x = splitTax(Number(r.tax_paise), Number(r.igst_paise ?? 0));
+            return (
+              <tr key={r.rate} className="border-t border-line">
+                <td className="py-1.5 font-semibold">{Number(r.rate)}%</td>
+                <td className="py-1.5 text-right">{formatPaise(Number(r.taxable_paise))}</td>
+                <td className="py-1.5 text-right">{formatPaise(x.cgst)}</td>
+                <td className="py-1.5 text-right">{formatPaise(x.sgst)}</td>
+                {hasIgst && <td className="py-1.5 text-right">{formatPaise(x.igst)}</td>}
+                <td className="py-1.5 text-right font-semibold">{formatPaise(Number(r.tax_paise))}</td>
+              </tr>
+            );
+          })}
           <tr className="border-t-2 border-line font-extrabold">
             <td className="py-1.5">Total</td>
             <td className="py-1.5 text-right">{formatPaise(t.taxable)}</td>
-            <td colSpan={2} />
+            <td colSpan={hasIgst ? 3 : 2} />
             <td className="py-1.5 text-right">{formatPaise(t.tax)}</td>
           </tr>
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function HsnTable({ rows, empty }: { rows: HsnRow[]; empty: string }) {
+  if (!rows.length) return <p className="text-[14px] text-muted">{empty}</p>;
+  return (
+    <div className="max-h-96 overflow-auto">
+      <table className="w-full text-[14px]">
+        <thead className="sticky top-0 bg-white text-left text-[12.5px] uppercase text-muted">
+          <tr>
+            <th className="py-1.5">HSN</th>
+            <th className="py-1.5">GST</th>
+            <th className="py-1.5 text-right">Qty</th>
+            <th className="py-1.5 text-right">Taxable</th>
+            <th className="py-1.5 text-right">Tax</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((h) => (
+            <tr key={`${h.hsn}-${h.rate}`} className="border-t border-line">
+              <td className="py-1.5 font-semibold">{h.hsn || "(none)"}</td>
+              <td className="py-1.5">{Number(h.rate)}%</td>
+              <td className="py-1.5 text-right">{Number(h.qty)}</td>
+              <td className="py-1.5 text-right">{formatPaise(Number(h.taxable_paise))}</td>
+              <td className="py-1.5 text-right">{formatPaise(Number(h.tax_paise))}</td>
+            </tr>
+          ))}
         </tbody>
       </table>
     </div>
@@ -85,7 +121,8 @@ export default function ReportsPage() {
       "xlsx",
       async () => {
         const shop = cachedShopInfo()?.store_name ?? "Vaishnavi Store";
-        downloadXlsx(buildXlsx(buildReportSheets(data.g, data.p, shop)), `Vaishnavi-Store-Report-${period.from}-to-${period.to}.xlsx`);
+        const reg = await gstRegisters(period.from, period.to);
+        downloadXlsx(buildXlsx(buildReportSheets(data.g, data.p, shop, reg)), `Vaishnavi-Store-Report-${period.from}-to-${period.to}.xlsx`);
       },
       { success: "Excel downloaded" },
     );
@@ -93,7 +130,8 @@ export default function ReportsPage() {
 
   const g = data?.g;
   const outTax = g ? g.sales_by_rate.reduce((a, r) => a + Number(r.tax_paise), 0) : 0;
-  const onlineTax = g ? g.online.by_rate.reduce((a, r) => a + Number(r.tax_paise), 0) : 0;
+  const onlineTax = g ? g.online_by_rate.reduce((a, r) => a + Number(r.tax_paise), 0) : 0;
+  const estimated = g ? g.online_by_rate.reduce((a, r) => a + Number(r.estimated_lines ?? 0), 0) : 0;
   const inTax = g ? Number(g.purchases.tax_paise) : 0;
   const pt = data?.p.totals;
   const profit = pt ? Number(pt.costed_sales_paise) - Number(pt.cost_paise) : 0;
@@ -143,19 +181,19 @@ export default function ReportsPage() {
           <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
             <Stat label="Counter sales" value={formatPaise(g.counter.total_paise)} note={`${g.counter.bills} bills${g.counter.cancelled ? ` · ${g.counter.cancelled} cancelled` : ""}`} />
             <Stat label="Cash · UPI · Card" value={formatPaise(g.counter.cash_paise)} note={`UPI ${formatPaise(g.counter.upi_paise)} · Card ${formatPaise(g.counter.card_paise)}`} />
-            <Stat label="Website orders" value={formatPaise(g.online.items_paise)} note={`${g.online.orders} orders (items only)`} />
+            <Stat label="Website orders" value={formatPaise(g.online.total_paise)} note={`${g.online.orders} delivered · delivery ${formatPaise(g.online.delivery_paise)}`} />
             <Stat label="Purchases" value={formatPaise(g.purchases.total_paise)} note={`${g.purchases.docs} supplier bills`} />
           </div>
 
           <Card>
-            <CardTitle hint="Output GST on sales minus input GST paid on purchases. An estimate to plan with; your CA files the return.">GST this period</CardTitle>
+            <CardTitle hint="Output GST on sales minus input GST paid on purchases. To plan with; your CA files the return.">GST this period</CardTitle>
             <div className="grid grid-cols-2 gap-2 text-[15px] md:grid-cols-4">
               <p>
                 <span className="block text-[13px] text-muted">Counter GST</span>
                 <b>{formatPaise(outTax)}</b>
               </p>
               <p>
-                <span className="block text-[13px] text-muted">Website GST (est.)</span>
+                <span className="block text-[13px] text-muted">Website GST</span>
                 <b>{formatPaise(onlineTax)}</b>
               </p>
               <p>
@@ -171,46 +209,34 @@ export default function ReportsPage() {
 
           <div className="grid gap-4 lg:grid-cols-2">
             <Card>
-              <CardTitle hint="From counter bills (GST worked out on each line).">Counter sales by GST rate</CardTitle>
+              <CardTitle hint="From counter bills: the GST % and taxable value saved on each bill line.">Counter sales by GST rate</CardTitle>
               <RateTable rows={g.sales_by_rate} empty="No counter bills in this period." />
             </Card>
             <Card>
-              <CardTitle hint="GST paid to suppliers (from Purchase entries).">Purchases by GST rate</CardTitle>
-              <RateTable rows={g.purchases_by_rate} empty="No purchases entered in this period." />
+              <CardTitle hint="Delivered orders, by delivery date. GST % saved on each order line; coupon discounts shared over the lines first.">Website orders by GST rate</CardTitle>
+              <RateTable rows={g.online_by_rate} empty="No delivered website orders in this period." />
+              <p className="mt-2 text-[13px] text-muted">
+                Delivery charges {formatPaise(g.online.delivery_paise)} are not in this table: ask your CA how to show them.
+                {estimated > 0 && ` ${estimated} older order lines use the item's GST % from the upgrade day.`}
+              </p>
             </Card>
           </div>
 
           <Card>
-            <CardTitle hint="For the HSN table of GSTR-1. Items without HSN show as (none): add HSN in the item import.">HSN summary (counter)</CardTitle>
-            {g.hsn.length ? (
-              <div className="max-h-96 overflow-auto">
-                <table className="w-full text-[14px]">
-                  <thead className="sticky top-0 bg-white text-left text-[12.5px] uppercase text-muted">
-                    <tr>
-                      <th className="py-1.5">HSN</th>
-                      <th className="py-1.5">GST</th>
-                      <th className="py-1.5 text-right">Qty</th>
-                      <th className="py-1.5 text-right">Taxable</th>
-                      <th className="py-1.5 text-right">Tax</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {g.hsn.map((h) => (
-                      <tr key={`${h.hsn}-${h.rate}`} className="border-t border-line">
-                        <td className="py-1.5 font-semibold">{h.hsn || "(none)"}</td>
-                        <td className="py-1.5">{Number(h.rate)}%</td>
-                        <td className="py-1.5 text-right">{Number(h.qty)}</td>
-                        <td className="py-1.5 text-right">{formatPaise(Number(h.taxable_paise))}</td>
-                        <td className="py-1.5 text-right">{formatPaise(Number(h.tax_paise))}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            ) : (
-              <p className="text-[14px] text-muted">No counter bills in this period.</p>
-            )}
+            <CardTitle hint="GST paid to suppliers. IGST when the supplier's GSTIN is from another state (needs your GSTIN in Shop settings).">Purchases by GST rate</CardTitle>
+            <RateTable rows={g.purchases_by_rate} empty="No purchases entered in this period." />
           </Card>
+
+          <div className="grid gap-4 lg:grid-cols-2">
+            <Card>
+              <CardTitle hint="For the HSN table of GSTR-1. (none) = item has no HSN: add it in the item import.">HSN summary: counter</CardTitle>
+              <HsnTable rows={g.hsn} empty="No counter bills in this period." />
+            </Card>
+            <Card>
+              <CardTitle hint="Delivered website orders.">HSN summary: website</CardTitle>
+              <HsnTable rows={g.online_hsn} empty="No delivered website orders in this period." />
+            </Card>
+          </div>
 
           <Card>
             <CardTitle hint="Counter sales without GST vs purchase rate when sold. Items with no purchase rate yet are not counted in profit.">Item-wise profit (counter)</CardTitle>

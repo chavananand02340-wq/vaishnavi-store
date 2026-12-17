@@ -36,6 +36,8 @@ create table if not exists public.stock_docs (
   tax_paise       bigint not null default 0,
   total_paise     bigint not null default 0,
   notes           text check (length(notes) <= 300),
+  party_gstin     text,
+  igst            boolean not null default false,  -- supplier in another state: IGST instead of CGST + SGST
   status          text not null default 'done' check (status in ('done', 'cancelled')),
   cancel_reason   text check (length(cancel_reason) <= 200),
   cancelled_at    timestamptz,
@@ -43,6 +45,8 @@ create table if not exists public.stock_docs (
   created_at      timestamptz not null default now()
 );
 create index if not exists stock_docs_date_idx on public.stock_docs (doc_date desc);
+alter table public.stock_docs add column if not exists party_gstin text;
+alter table public.stock_docs add column if not exists igst boolean not null default false;
 
 create table if not exists public.stock_doc_items (
   id            bigint generated always as identity primary key,
@@ -131,6 +135,9 @@ declare
   t_tax bigint := 0;
   t_count integer := 0;
   v_in boolean := p_kind in ('purchase', 'challan_in');
+  v_store_gstin text;
+  v_igst boolean := false;
+  v_short text;
 begin
   if not public.is_owner() then
     raise exception 'Only the owner can enter purchases and challans' using errcode = '42501';
@@ -169,8 +176,28 @@ begin
     where id in (select (x ->> 'variant_id')::uuid from jsonb_array_elements(p_items) x)
     order by id for update;
 
-  insert into public.stock_docs (idempotency_key, kind, party_id, party_name, ref_no, ref_date, notes, created_by)
-  values (p_key, p_kind, v_party, v_pname, nullif(left(trim(coalesce(p_ref_no, '')), 40), ''), p_ref_date,
+  -- Challan out can't send more than the system has. The same item on several
+  -- lines is added up first. (Counter sales are different: the item is in the
+  -- customer's hand, so they are never blocked.)
+  if p_kind = 'challan_out' then
+    select string_agg(format('%s: stock %s, entered %s', p.name, v2.stock_qty, x.qty), '; ' order by p.name)
+      into v_short
+    from (select (e2 ->> 'variant_id')::uuid as variant_id, sum((e2 ->> 'qty')::integer) as qty
+          from jsonb_array_elements(p_items) e2 group by 1) x
+    join public.product_variants v2 on v2.id = x.variant_id
+    join public.products p on p.id = v2.product_id
+    where x.qty > v2.stock_qty;
+    if v_short is not null then
+      raise exception 'More than the stock in the system. %', v_short using errcode = '22023';
+    end if;
+  end if;
+
+  -- Supplier in another state (first 2 digits of GSTIN differ): IGST.
+  select upper(nullif(trim(gstin), '')) into v_store_gstin from public.store_settings where id = 1;
+  v_igst := p_kind = 'purchase' and v_gstin is not null and v_store_gstin is not null and left(v_gstin, 2) <> left(v_store_gstin, 2);
+
+  insert into public.stock_docs (idempotency_key, kind, party_id, party_name, party_gstin, igst, ref_no, ref_date, notes, created_by)
+  values (p_key, p_kind, v_party, v_pname, v_gstin, v_igst, nullif(left(trim(coalesce(p_ref_no, '')), 40), ''), p_ref_date,
           nullif(left(trim(coalesce(p_notes, '')), 300), ''), auth.uid())
   returning id into v_doc;
 
@@ -219,7 +246,7 @@ begin
         sale_price_paise = case when v_sale is not null and v_sale > 0 and sale_price_paise >= v_sale then null else sale_price_paise end
       where id = v.id;
     else
-      update public.product_variants set stock_qty = greatest(stock_qty - v_qty, 0) where id = v.id;
+      update public.product_variants set stock_qty = stock_qty - v_qty where id = v.id;  -- checked above, never below 0
     end if;
   end loop;
 
