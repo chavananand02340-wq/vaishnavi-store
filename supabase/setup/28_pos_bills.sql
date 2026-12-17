@@ -128,6 +128,8 @@ declare
   v_shares integer[] := '{}';
   v_big integer;
   v_big_val integer;
+  v_err_hint text;
+  v_err_msg text;
 begin
   if not public.is_team_member() then
     raise exception 'Not allowed' using errcode = '42501';
@@ -142,7 +144,7 @@ begin
     return jsonb_build_object('ok', true, 'duplicate', true, 'bill', private.pos_bill_json(v_existing), 'short', '[]'::jsonb);
   end if;
 
-  if jsonb_typeof(p_items) <> 'array' or jsonb_array_length(p_items) = 0 then
+  if p_items is null or jsonb_typeof(p_items) <> 'array' or jsonb_array_length(p_items) = 0 then
     return jsonb_build_object('ok', false, 'code', 'empty', 'message', 'Add at least one item.');
   end if;
   n := jsonb_array_length(p_items);
@@ -176,14 +178,13 @@ begin
   for e in select * from jsonb_array_elements(p_items) loop
     v_qty := (e ->> 'qty')::integer;
     if v_qty is null or v_qty < 1 or v_qty > 9999 then
-      return jsonb_build_object('ok', false, 'code', 'invalid', 'message', 'Quantity must be 1 to 9999.');
+      raise exception 'Quantity must be 1 to 9999.' using errcode = '22023', hint = 'invalid';
     end if;
 
     if e ->> 'variant_id' is not null then
       select * into v from public.product_variants where id = (e ->> 'variant_id')::uuid;
       if not found then
-        return jsonb_build_object('ok', false, 'code', 'missing_item', 'message', 'An item was deleted. Remove it and add again.',
-          'variant_id', e ->> 'variant_id');
+        raise exception 'An item was deleted. Remove it and add again.' using errcode = '22023', hint = 'missing_item';
       end if;
       select name into v_name from public.products where id = v.product_id;
       v_list := private.pos_price(v);
@@ -206,20 +207,20 @@ begin
     end if;
 
     if v_unit is null or v_unit <= 0 or v_unit > 10000000 then
-      return jsonb_build_object('ok', false, 'code', 'invalid', 'message', 'Rate must be more than ₹0 for ' || v_name || '.');
+      raise exception 'Rate must be more than ₹0 for %.', v_name using errcode = '22023', hint = 'invalid';
     end if;
     v_sub := v_sub + v_unit * v_qty;
     v_count := v_count + v_qty;
   end loop;
 
   if v_disc > v_sub then
-    return jsonb_build_object('ok', false, 'code', 'invalid', 'message', 'Discount is more than the bill.');
+    raise exception 'Discount is more than the bill.' using errcode = '22023', hint = 'invalid';
   end if;
   -- Round to the nearest rupee, as shops do.
   v_after := v_sub - v_disc;
   v_round := (round(v_after / 100.0) * 100)::integer - v_after;
   if p_payment_mode = 'credit' and (coalesce(p_paid_now_paise, 0) < 0 or coalesce(p_paid_now_paise, 0) > v_after + v_round) then
-    raise exception 'Paid now must be between ₹0 and the bill total' using errcode = 'P0001';
+    raise exception 'Paid now must be between ₹0 and the bill total.' using errcode = '22023', hint = 'invalid';
   end if;
 
   begin
@@ -267,6 +268,11 @@ begin
   end if;
 
   return jsonb_build_object('ok', true, 'duplicate', false, 'bill', private.pos_bill_json(v_bill), 'short', v_short);
+exception when sqlstate '22023' then
+  -- A refusal after stock was already touched: everything above is rolled back
+  -- (no stock change, no bill, no khata entry) and the reason goes back to the counter.
+  get stacked diagnostics v_err_hint = pg_exception_hint, v_err_msg = message_text;
+  return jsonb_build_object('ok', false, 'code', coalesce(nullif(v_err_hint, ''), 'invalid'), 'message', v_err_msg);
 end $$;
 
 -- ---------- Cancel a bill (owner) ---------------------------------------

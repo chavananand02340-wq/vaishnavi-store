@@ -129,6 +129,28 @@ select pg_temp.check(
 
 select pg_temp.check(
   public.pos_create_bill('e0000000-0000-0000-0000-000000000004', '[]', 'cash') ->> 'code' = 'empty', 'empty bill refused');
+select pg_temp.check(public.pos_create_bill(gen_random_uuid(), null, 'cash') ->> 'code' = 'empty', 'null items refused (no empty bill)');
+select pg_temp.check(public.pos_create_bill(gen_random_uuid(), '{"a":1}', 'cash') ->> 'code' = 'empty', 'items that are not a list refused');
+select pg_temp.check(
+  (select r ->> 'ok' = 'false' and r ->> 'message' like 'Quantity%'
+   from public.pos_create_bill(gen_random_uuid(), jsonb_build_array(
+     jsonb_build_object('variant_id', (select id from public.product_variants where sku = '1004'), 'qty', 2),
+     jsonb_build_object('name', 'Pen', 'qty', 0, 'price_paise', 1000)), 'cash') r),
+  'bill with a bad second line refused');
+select pg_temp.check((select stock_qty from public.product_variants where sku = '1004') = 9,
+  'refused bill: stock of the earlier good line was NOT taken');
+select pg_temp.check(
+  (select r ->> 'code' = 'missing_item'
+   from public.pos_create_bill(gen_random_uuid(), jsonb_build_array(
+     jsonb_build_object('variant_id', (select id from public.product_variants where sku = '1004'), 'qty', 2),
+     jsonb_build_object('variant_id', gen_random_uuid(), 'qty', 1)), 'cash') r)
+  and (select stock_qty from public.product_variants where sku = '1004') = 9,
+  'deleted item in the bill: refused, earlier lines not taken from stock');
+select pg_temp.check(
+  public.pos_create_bill(gen_random_uuid(), jsonb_build_array(
+     jsonb_build_object('variant_id', (select id from public.product_variants where sku = '1004'), 'qty', 1)), 'cash', 999999) ->> 'ok' = 'false'
+  and (select stock_qty from public.product_variants where sku = '1004') = 9,
+  'discount bigger than the bill: refused after the item loop, stock untouched');
 select pg_temp.check(
   public.pos_create_bill('e0000000-0000-0000-0000-000000000004', '[{"name":"Pen","qty":1,"price_paise":999}]', 'credit') ->> 'code' = 'invalid',
   'unknown payment mode refused');

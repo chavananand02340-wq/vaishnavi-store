@@ -117,7 +117,7 @@ begin
   if not public.is_owner() then
     raise exception 'Only the owner can import items' using errcode = '42501';
   end if;
-  if jsonb_typeof(p_rows) <> 'array' or jsonb_array_length(p_rows) > 1000 then
+  if p_rows is null or jsonb_typeof(p_rows) <> 'array' or jsonb_array_length(p_rows) > 1000 then
     raise exception 'Send 1 to 1000 rows at a time' using errcode = '22023';
   end if;
 

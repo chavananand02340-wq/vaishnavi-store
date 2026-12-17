@@ -149,7 +149,7 @@ begin
   if coalesce(p_kind, '') not in ('purchase', 'challan_in', 'challan_out') then
     return jsonb_build_object('ok', false, 'message', 'Choose purchase, challan in or challan out.');
   end if;
-  if jsonb_typeof(p_items) <> 'array' or jsonb_array_length(p_items) = 0 then
+  if p_items is null or jsonb_typeof(p_items) <> 'array' or jsonb_array_length(p_items) = 0 then
     return jsonb_build_object('ok', false, 'message', 'Add at least one item.');
   end if;
   if jsonb_array_length(p_items) > 500 then

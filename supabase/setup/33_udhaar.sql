@@ -195,6 +195,9 @@ begin
   if not public.is_team_member() then
     raise exception 'Not allowed' using errcode = '42501';
   end if;
+  if p_key is null then
+    return jsonb_build_object('ok', false, 'message', 'Missing payment key. Refresh the page and try again.');
+  end if;
   select id into v_id from public.customer_ledger where idempotency_key = p_key;
   if v_id is null then
     if coalesce(p_amount_paise, 0) <= 0 or p_amount_paise > 100000000 then
@@ -218,6 +221,9 @@ returns jsonb language plpgsql security definer set search_path = '' as $$
 begin
   if not public.is_owner() then
     raise exception 'Only the owner can add opening balances or corrections' using errcode = '42501';
+  end if;
+  if p_key is null then
+    return jsonb_build_object('ok', false, 'message', 'Missing entry key. Refresh the page and try again.');
   end if;
   if not exists (select 1 from public.customer_ledger where idempotency_key = p_key) then
     if coalesce(p_kind, '') not in ('opening', 'adjust') then
@@ -247,6 +253,10 @@ begin
   select * into e from public.customer_ledger where id = p_id for update;
   if not found then
     return jsonb_build_object('ok', false, 'message', 'Entry not found.');
+  end if;
+  if e.status = 'cancelled' then
+    -- Already cancelled (double tap / second tab): nothing to do, no second audit entry.
+    return jsonb_build_object('ok', true, 'already', true, 'balance_paise', private.customer_balance(e.customer_id));
   end if;
   if e.kind = 'sale' or e.bill_id is not null then
     return jsonb_build_object('ok', false, 'message', 'This came with a bill. Cancel the bill instead (Bills → Cancel bill).');
