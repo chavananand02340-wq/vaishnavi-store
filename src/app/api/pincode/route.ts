@@ -12,5 +12,6 @@ export const GET = route("pincode", async (req) => {
   const info = await lookupPincode(pin).catch(() => undefined);
   if (info === undefined) return Response.json({ ok: false, reason: "lookup_failed" });
   if (info === null) return Response.json({ ok: false }, { headers: { "Cache-Control": "public, max-age=86400" } });
-  return ok(info, { headers: { "Cache-Control": "public, max-age=604800" } });
+  // The shop's own answer is a stand-in while India Post is down: cache it only briefly.
+  return ok(info, { headers: { "Cache-Control": info.source === "shop" ? "public, max-age=600" : "public, max-age=604800" } });
 });
