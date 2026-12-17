@@ -85,4 +85,10 @@ jobs:
           for pass in 1 2; do
             for f in supabase/setup/*.sql; do psql -v ON_ERROR_STOP=1 -q -f "$f"; done
           done
-          psql -v ON_ERROR_STOP=1 -q -f supabase/tests/checkout_test.sql
+          # Each test file gets a fresh database (they use the same fixture ids).
+          for t in supabase/tests/*_test.sql; do
+            psql -q -c "drop database if exists t" -c "create database t"
+            psql -d t -v ON_ERROR_STOP=1 -q -f supabase/tests/supabase_stubs.sql
+            for f in supabase/setup/*.sql; do psql -d t -v ON_ERROR_STOP=1 -q -f "$f"; done
+            psql -d t -v ON_ERROR_STOP=1 -q -f "$t"
+          done

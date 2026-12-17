@@ -1,0 +1,123 @@
+import { describe, expect, it } from "vitest";
+import { strToU8, zipSync } from "fflate";
+import { addItem, billBreakup, buildIndex, financialYear, mergeItems, parseRupees, searchItems, type PosItem } from "@/lib/pos";
+import { buildImportRows, guessMapping, parseCsv, readXlsx, toTable } from "@/lib/pos-import";
+import { buildXlsx } from "@/lib/xlsx";
+
+const item = (o: Partial<PosItem>): PosItem => ({
+  id: "v1", pid: "p1", n: "Item", nl: null, l: "1 pc", b: null, c: null, p: 1000, m: null, s: 5, h: null, g: 0, w: false, t: "2026-01-01T00:00:00Z", ...o,
+});
+
+describe("billBreakup (same numbers as the database tests)", () => {
+  it("cash bill: ₹23×2 at 18% + ₹60 at 12%", () => {
+    const b = billBreakup([{ unit: 2300, qty: 2, gst: 18 }, { unit: 6000, qty: 1, gst: 12 }]);
+    expect(b.total).toBe(10600);
+    expect(b.roundOff).toBe(0);
+    expect(b.lines[0].tax).toBe(4600 - Math.round((4600 * 100) / 118));
+    expect(b.taxable + b.tax).toBe(10600);
+  });
+
+  it("discount spread exactly, total rounded to the rupee", () => {
+    const b = billBreakup([{ unit: 13500, qty: 3, gst: 18 }, { unit: 999, qty: 2, gst: 5 }], 1050);
+    expect(b.discount).toBe(1050);
+    expect(b.lines.reduce((a, l) => a + l.discount, 0)).toBe(1050);
+    expect(b.roundOff).toBe(-48);
+    expect(b.total).toBe(41400);
+    expect(b.items).toBe(5);
+  });
+
+  it("rounds ₹9.99 up to ₹10 and caps discount at the subtotal", () => {
+    expect(billBreakup([{ unit: 999, qty: 1, gst: 0 }]).total).toBe(1000);
+    expect(billBreakup([{ unit: 999, qty: 1, gst: 0 }], 5000).total).toBe(0);
+  });
+
+  it("GST summary groups by rate", () => {
+    const b = billBreakup([{ unit: 100, qty: 1, gst: 5 }, { unit: 200, qty: 1, gst: 5 }, { unit: 300, qty: 1, gst: 0 }]);
+    expect(b.gst.map((g) => g.rate)).toEqual([0, 5]);
+    expect(b.gst[1].taxable + b.gst[1].tax).toBe(300);
+  });
+});
+
+describe("addItem", () => {
+  it("scanning the same item twice bumps the quantity", () => {
+    const it1 = item({ id: "a" });
+    let lines = addItem([], it1, "k1");
+    lines = addItem(lines, item({ id: "b" }), "k2");
+    lines = addItem(lines, it1, "k3");
+    expect(lines.map((l) => [l.variantId, l.qty])).toEqual([["b", 1], ["a", 2]]);
+  });
+});
+
+describe("search", () => {
+  const ix = buildIndex([
+    item({ id: "1", n: "Parle-G Biscuit", l: "250 g", b: "8901719101038", c: "1001", s: 10 }),
+    item({ id: "2", n: "Good Day Biscuit", l: "100 g", s: 0 }),
+    item({ id: "3", n: "Tata Salt", l: "1 kg", nl: "मीठ" }),
+  ]);
+  it("finds by barcode and item code", () => {
+    expect(searchItems(ix, "8901719101038")[0].id).toBe("1");
+    expect(searchItems(ix, "1001")[0].id).toBe("1");
+  });
+  it("all words must match, in any order", () => {
+    expect(searchItems(ix, "250 parle").map((x) => x.id)).toEqual(["1"]);
+    expect(searchItems(ix, "biscuit").map((x) => x.id)).toEqual(["1", "2"]);
+    expect(searchItems(ix, "मीठ")[0].id).toBe("3");
+  });
+  it("merges synced changes by id", () => {
+    const merged = mergeItems([item({ id: "1", s: 1 }), item({ id: "2" })], [item({ id: "1", s: 9 }), item({ id: "4" })]);
+    expect(merged.find((x) => x.id === "1")?.s).toBe(9);
+    expect(merged).toHaveLength(3);
+  });
+});
+
+describe("small helpers", () => {
+  it("financial year", () => {
+    expect(financialYear(new Date("2026-12-17T10:00:00Z"))).toBe("26-27");
+    expect(financialYear(new Date("2027-03-31T12:00:00Z"))).toBe("26-27");
+    expect(financialYear(new Date("2027-03-31T19:00:00Z"))).toBe("27-28"); // 1 April in India
+  });
+  it("parseRupees", () => {
+    expect(parseRupees("45")).toBe(4500);
+    expect(parseRupees("₹1,200.5")).toBe(120050);
+    expect(parseRupees("12.345")).toBe(1235);
+    expect(parseRupees("abc")).toBeNull();
+    expect(parseRupees(23.4)).toBe(2340);
+  });
+});
+
+describe("item import", () => {
+  const csv = `Vaishnavi Gift And General\nStock list\nItem Code,Item Name,Group,Barcode,HSN Code,GST %,MRP,Sale Rate,Purchase Rate,Closing Stock\n1001,"Parle-G Biscuit, 250g",Biscuits,8.90172E+12,1905,18,25,24,21,40\n1002,Tata Salt 1kg,Grocery,8904043901015,2501,0,28,,24,3.5\n1003,Bad,Misc,,,7,10,10,,1\n1001,Dup,Misc,,,0,10,10,,1\n,Grand Total,,,,,,,,44\n`;
+
+  it("finds the header row below the title lines and maps columns", () => {
+    const t = toTable(parseCsv(csv));
+    expect(t.headers[1]).toBe("Item Name");
+    const m = guessMapping(t.headers);
+    expect(m).toMatchObject({ code: 0, name: 1, group: 2, barcode: 3, hsn: 4, gst: 5, mrp: 6, price: 7, purchase: 8, stock: 9 });
+  });
+
+  it("turns rows into import rows and reports problems", () => {
+    const t = toTable(parseCsv(csv));
+    const { rows, problems, barcodesLost } = buildImportRows(t, guessMapping(t.headers));
+    expect(barcodesLost).toBe(1);
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toMatchObject({ code: "1001", name: "Parle-G Biscuit, 250g", barcode: null, gst: 18, mrp: 2500, price: 2400, purchase: 2100, stock: 40 });
+    expect(rows[1]).toMatchObject({ price: null, mrp: 2800, stock: 3 });
+    expect(problems.map((p) => p.row)).toEqual([4, 5]);
+  });
+
+  it("reads .xlsx (shared strings, inline strings and numbers)", () => {
+    const bytes = buildXlsx([{ name: "Items", rows: [["Item Name", "MRP", "Closing Stock"], ["Tata Salt", 28, 5]] }]);
+    expect(readXlsx(bytes)).toEqual([["Item Name", "MRP", "Closing Stock"], ["Tata Salt", "28", "5"]]);
+    const shared = zipSync({
+      "xl/workbook.xml": strToU8('<workbook><sheets><sheet name="S" sheetId="1" r:id="rId1"/></sheets></workbook>'),
+      "xl/_rels/workbook.xml.rels": strToU8('<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>'),
+      "xl/sharedStrings.xml": strToU8("<sst><si><t>Item Name</t></si><si><r><t>Amul </t></r><r><t>Butter &amp; Co</t></r></si></sst>"),
+      "xl/worksheets/sheet1.xml": strToU8('<worksheet><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c></row><row r="2"><c r="B2" t="s"><v>1</v></c></row></sheetData></worksheet>'),
+    });
+    expect(readXlsx(shared)).toEqual([["Item Name"], ["", "Amul Butter & Co"]]);
+  });
+
+  it("explains old .xls files", () => {
+    expect(() => readXlsx(new Uint8Array([0xd0, 0xcf, 0x11, 0xe0]))).toThrow(/xlsx/);
+  });
+});

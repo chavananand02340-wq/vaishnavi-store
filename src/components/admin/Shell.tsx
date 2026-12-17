@@ -16,6 +16,8 @@ const OWNER_NAV: Item[] = [
   { href: "/staff", label: "Live orders", icon: "bell", hue: "live", tab: true },
   { href: "/admin/products", label: "Products", icon: "box", hue: "products", tab: true },
   { href: "/admin/orders", label: "All orders", icon: "orders", hue: "orders", tab: true },
+  { href: "/pos", label: "Counter billing", icon: "rupee", hue: "home" },
+  { href: "/admin/items", label: "Items & stock", icon: "box", hue: "products" },
   { href: "/admin/categories", label: "Categories", icon: "tag", hue: "categories" },
   { href: "/admin/coupons", label: "Coupons", icon: "percent", hue: "coupons" },
   { href: "/admin/banners", label: "Banners", icon: "gift", hue: "banners" },
@@ -118,6 +120,11 @@ export function Shell({ children }: { children: React.ReactNode }) {
             <span className="min-w-0 flex-1 border-l border-line pl-3">
               <span className="block truncate text-[14px] font-bold leading-tight">{isOwner ? (current?.label ?? "Owner panel") : "Counter, live orders"}</span>
             </span>
+            {!isOwner && (
+              <Link href="/pos" className="flex items-center gap-1.5 rounded-xl bg-brand-700 px-3 py-2 text-[14px] font-bold text-white">
+                <Icon name="rupee" className="size-5" /> Billing
+              </Link>
+            )}
             {!isOwner && (
               <button type="button" onClick={signOut} className="flex items-center gap-1.5 rounded-xl px-3 py-2 text-[14px] font-semibold text-rose-700 hover:bg-rose-50">
                 <Icon name="logout" className="size-5" /> Log out

@@ -6,6 +6,7 @@ Online grocery ordering for Vaishnavi Store (kirana, Wardha) at **https://vaishn
 
 - **How the code is organised:** [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (folders, layers, error handling, state, API routes, naming rules)
 - **First-time setup (Hinglish, step by step):** [SETUP.md](SETUP.md)
+- **Counter billing setup and keys (Hinglish):** [docs/POS.md](docs/POS.md)
 
 ## What it does
 
@@ -16,6 +17,8 @@ Online grocery ordering for Vaishnavi Store (kirana, Wardha) at **https://vaishn
 | Order page | Private tracking link, status steps, ETA, items not available struck out, Razorpay payment and "payment failed" screen |
 | Counter `/staff` | Live new-order alarm (Realtime + polling) on every panel page, confirm with ETA, remove unavailable items, out for delivery, delivered, cash collected, WhatsApp the customer, exact map spot |
 | Owner `/admin` | Dashboard, all orders + history, products (sizes, offers, stock, photos), categories, banners, coupons, PIN codes, shop settings, system check |
+| Counter billing `/pos` | Barcode billing for the shop counter (owner + staff), GST bill print (58/80 mm), works offline, today's bills, cancel (owner). Same stock as the website. See [docs/POS.md](docs/POS.md) |
+| Items & stock `/admin/items` | Import ~28,000 items from Trade Soft (Excel/CSV), stock value, low/out of stock, set counted stock |
 | Emails | Customer "order received", owner "new order", customer "we're packing" |
 
 ## Run it locally

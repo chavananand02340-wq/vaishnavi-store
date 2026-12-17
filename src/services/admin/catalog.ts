@@ -79,7 +79,9 @@ export function swapped<T extends { id?: string }>(list: T[], i: number, dir: -1
 export async function listProducts() {
   const sb = supabase();
   const [p, c, s] = await Promise.all([
-    sb.from("products").select(ADMIN_PRODUCT_SELECT).order("name").limit(3000),
+    // Website items first: with ~28,000 counter items imported, the hidden ones are
+    // managed in Items & stock and may not all fit here.
+    sb.from("products").select(ADMIN_PRODUCT_SELECT).order("is_active", { ascending: false }).order("name").limit(3000),
     listCategories(),
     sb.from("store_settings").select("low_stock_threshold").eq("id", 1).single(),
   ]);
