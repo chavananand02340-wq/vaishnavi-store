@@ -210,3 +210,73 @@ export function parseRupees(input: string | number | null | undefined): number |
   if (!/^\d{0,8}(\.\d{0,3})?$/.test(s) || s === "" || s === ".") return null;
   return Math.round(Number(s) * 100);
 }
+
+// ---------- Purchases & challans ----------
+
+export type StockKind = "purchase" | "challan_in" | "challan_out";
+export const STOCK_KINDS: { id: StockKind; label: string; hint: string }[] = [
+  { id: "purchase", label: "Purchase", hint: "Supplier bill: stock in, purchase rate and GST input saved" },
+  { id: "challan_in", label: "Challan in", hint: "Goods received without a bill yet: stock in" },
+  { id: "challan_out", label: "Challan out", hint: "Goods sent back, damaged or moved out: stock out" },
+];
+
+/** A line on a purchase / challan. Rates are WITHOUT GST, as on supplier invoices. */
+export type StockLine = {
+  key: string;
+  variantId: string;
+  name: string;
+  label: string | null;
+  qty: number;
+  rate: number; // paise, without GST
+  gst: number;
+  mrp: number | null; // new MRP (optional)
+  sale: number | null; // new selling rate (optional)
+  stock: number; // stock before this entry (for display)
+};
+
+/** Same maths as pos_save_stock_doc: tax = taxable × GST%, rounded per line. */
+export function stockTotals(lines: Pick<StockLine, "qty" | "rate" | "gst">[]) {
+  let taxable = 0;
+  let tax = 0;
+  const byRate = new Map<number, { taxable: number; tax: number }>();
+  for (const l of lines) {
+    const t = l.rate * l.qty;
+    const x = roundHalfAway((t * l.gst) / 100);
+    taxable += t;
+    tax += x;
+    const r = byRate.get(l.gst) ?? { taxable: 0, tax: 0 };
+    r.taxable += t;
+    r.tax += x;
+    byRate.set(l.gst, r);
+  }
+  return {
+    items: lines.reduce((a, l) => a + l.qty, 0),
+    taxable,
+    tax,
+    total: taxable + tax,
+    gst: [...byRate.entries()].sort((a, b) => a[0] - b[0]).map(([rate, v]) => ({ rate, ...v })),
+  };
+}
+
+/** India date "YYYY-MM-DD" for today and for period presets. */
+export function istDay(offsetDays = 0, from = new Date()): string {
+  const d = new Date(from.getTime() + 330 * 60_000 + offsetDays * 86_400_000);
+  return d.toISOString().slice(0, 10);
+}
+
+export function periodPreset(id: "today" | "yesterday" | "month" | "last_month" | "fy", now = new Date()): { from: string; to: string } {
+  const today = istDay(0, now);
+  const [y, m] = today.split("-").map(Number);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  if (id === "today") return { from: today, to: today };
+  if (id === "yesterday") return { from: istDay(-1, now), to: istDay(-1, now) };
+  if (id === "month") return { from: `${y}-${pad(m)}-01`, to: today };
+  if (id === "last_month") {
+    const ly = m === 1 ? y - 1 : y;
+    const lm = m === 1 ? 12 : m - 1;
+    const last = new Date(Date.UTC(ly, lm, 0)).getUTCDate();
+    return { from: `${ly}-${pad(lm)}-01`, to: `${ly}-${pad(lm)}-${pad(last)}` };
+  }
+  const start = m >= 4 ? y : y - 1;
+  return { from: `${start}-04-01`, to: today };
+}
