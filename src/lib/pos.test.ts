@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { strToU8, zipSync } from "fflate";
-import { addItem, billBreakup, buildIndex, financialYear, mergeItems, parseRupees, searchItems, type PosItem } from "@/lib/pos";
+import { addItem, billBreakup, buildIndex, financialYear, mergeItems, parseRupees, periodPreset, searchItems, stockTotals, type PosItem } from "@/lib/pos";
 import { buildImportRows, guessMapping, parseCsv, readXlsx, toTable } from "@/lib/pos-import";
 import { buildXlsx } from "@/lib/xlsx";
+import { buildReportSheets } from "@/lib/gst-report";
 
 const item = (o: Partial<PosItem>): PosItem => ({
   id: "v1", pid: "p1", n: "Item", nl: null, l: "1 pc", b: null, c: null, p: 1000, m: null, s: 5, h: null, g: 0, w: false, t: "2026-01-01T00:00:00Z", ...o,
@@ -119,5 +120,46 @@ describe("item import", () => {
 
   it("explains old .xls files", () => {
     expect(() => readXlsx(new Uint8Array([0xd0, 0xcf, 0x11, 0xe0]))).toThrow(/xlsx/);
+  });
+});
+
+describe("purchases", () => {
+  it("GST on top of rates without GST (same as the database test)", () => {
+    const t = stockTotals([{ qty: 24, rate: 2000, gst: 18 }, { qty: 10, rate: 2300, gst: 0 }]);
+    expect(t.taxable).toBe(71000);
+    expect(t.tax).toBe(8640);
+    expect(t.total).toBe(79640);
+    expect(t.gst.map((g) => g.rate)).toEqual([0, 18]);
+  });
+  it("period presets in India time", () => {
+    const now = new Date("2026-12-17T20:00:00Z"); // 18 Dec, 1:30 am in India
+    expect(periodPreset("today", now)).toEqual({ from: "2026-12-18", to: "2026-12-18" });
+    expect(periodPreset("month", now)).toEqual({ from: "2026-12-01", to: "2026-12-18" });
+    expect(periodPreset("last_month", now)).toEqual({ from: "2026-11-01", to: "2026-11-30" });
+    expect(periodPreset("fy", now)).toEqual({ from: "2026-04-01", to: "2026-12-18" });
+    expect(periodPreset("last_month", new Date("2027-01-10T06:00:00Z"))).toEqual({ from: "2026-12-01", to: "2026-12-31" });
+  });
+});
+
+describe("report Excel", () => {
+  it("summary works out GST payable and splits CGST/SGST", () => {
+    const sheets = buildReportSheets(
+      {
+        from: "2026-12-01", to: "2026-12-31",
+        counter: { bills: 1, cancelled: 0, total_paise: 10000, discount_paise: 0, round_off_paise: 0, cash_paise: 10000, upi_paise: 0, card_paise: 0 },
+        sales_by_rate: [{ rate: 18, taxable_paise: 8475, tax_paise: 1525 }],
+        hsn: [{ hsn: "1905", rate: 18, qty: 4, taxable_paise: 8475, tax_paise: 1525 }],
+        online: { orders: 0, items_paise: 0, taxable_paise: 0, by_rate: [] },
+        purchases: { docs: 1, taxable_paise: 71000, tax_paise: 8640, total_paise: 79640 },
+        purchases_by_rate: [{ rate: 18, taxable_paise: 48000, tax_paise: 8640 }],
+      },
+      { rows: [{ variant_id: "v", name: "Parle-G", label: "250 g", qty: 4, sales_paise: 8475, cost_paise: 8000, costed_sales_paise: 8475, missing_cost: false }], totals: { sales_paise: 8475, cost_paise: 8000, costed_sales_paise: 8475 } },
+      "Vaishnavi Store",
+    );
+    expect(sheets.map((s) => s.name)).toEqual(["Summary", "Counter GST by rate", "HSN summary", "Website GST estimate", "Purchase GST by rate", "Item profit"]);
+    const payable = sheets[0].rows.find((r) => typeof r[0] === "object" && r[0] && "v" in r[0] && String(r[0].v).startsWith("Approx"))!;
+    expect(payable[1]).toEqual({ v: (1525 - 8640) / 100, style: "total" });
+    expect(sheets[1].rows[1]).toEqual(["18%", { v: 84.75, style: "money" }, { v: 7.62, style: "money" }, { v: 7.63, style: "money" }, { v: 15.25, style: "money" }, { v: 100, style: "money" }]);
+    expect(sheets[5].rows[1][6]).toBe(5.6);
   });
 });

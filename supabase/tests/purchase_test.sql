@@ -1,0 +1,104 @@
+-- Database tests for purchases, challans and reports. Run on a throwaway database
+-- after supabase_stubs.sql + supabase/setup/*.sql (CI does this).
+
+create or replace function pg_temp.check(cond boolean, what text) returns void language plpgsql as $$
+begin
+  if not coalesce(cond, false) then raise exception 'TEST FAILED: %', what; end if;
+  raise notice 'ok - %', what;
+end $$;
+create or replace function pg_temp.fails(sql text) returns boolean language plpgsql as $$
+begin
+  execute sql;
+  return false;
+exception when others then
+  return true;
+end $$;
+
+insert into auth.users values ('11111111-1111-1111-1111-111111111111'), ('22222222-2222-2222-2222-222222222222');
+insert into public.admin_users (user_id, role, display_name) values
+  ('11111111-1111-1111-1111-111111111111', 'owner', 'Owner'),
+  ('22222222-2222-2222-2222-222222222222', 'staff', 'Counter');
+
+set role authenticated;
+set request.jwt.claim.sub = '11111111-1111-1111-1111-111111111111';
+select public.pos_import_items('[
+  {"code":"1001","name":"Parle-G Biscuit 250g","hsn":"1905","gst":18,"mrp":2500,"price":2400,"stock":10},
+  {"code":"1002","name":"Tata Salt 1kg","hsn":"2501","gst":0,"mrp":2800,"price":2800,"stock":5}
+]');
+select id as parle from public.product_variants where sku = '1001' \gset
+select id as salt from public.product_variants where sku = '1002' \gset
+
+-- purchase ----------------------------------------------------------------
+select pg_temp.check(
+  (select (r ->> 'ok')::boolean and (r -> 'doc' ->> 'taxable_paise')::int = 2000 * 24 + 2300 * 10
+      and (r -> 'doc' ->> 'tax_paise')::int = round(2000 * 24 * 0.18)::int
+      and (r -> 'doc' ->> 'total_paise')::int = 48000 + 8640 + 23000
+   from public.pos_save_stock_doc('f0000000-0000-0000-0000-000000000001', 'purchase',
+     jsonb_build_array(
+       jsonb_build_object('variant_id', :'parle', 'qty', 24, 'rate_paise', 2000, 'mrp_paise', 2600, 'sale_price_paise', 2500),
+       jsonb_build_object('variant_id', :'salt', 'qty', 10, 'rate_paise', 2300)),
+     'Shree Traders', '27aaaaa0000a1z5', 'ST/551', current_date) r),
+  'purchase saved: GST added on top of rates without GST');
+select pg_temp.check((select stock_qty from public.product_variants where sku = '1001') = 34, 'purchase adds stock');
+select pg_temp.check((select purchase_price_paise = 2000 and mrp_paise = 2600 and price_paise = 2500 from public.product_variants where sku = '1001'),
+  'purchase updates cost, MRP and selling rate');
+select pg_temp.check((select gstin = '27AAAAA0000A1Z5' from public.parties where name = 'Shree Traders'), 'supplier saved with GSTIN');
+select pg_temp.check(
+  (public.pos_save_stock_doc('f0000000-0000-0000-0000-000000000001', 'purchase', '[]', 'X') ->> 'duplicate')::boolean,
+  'same purchase sent twice is saved once');
+select pg_temp.check((select stock_qty from public.product_variants where sku = '1001') = 34, 'no double stock');
+select pg_temp.check(
+  public.pos_save_stock_doc(gen_random_uuid(), 'purchase', jsonb_build_array(jsonb_build_object('variant_id', :'salt', 'qty', 1, 'rate_paise', 0)), 'Shree Traders') ->> 'ok' = 'false',
+  'purchase without rate refused');
+select pg_temp.check((select stock_qty from public.product_variants where sku = '1002') = 15, 'refused purchase changed nothing');
+select pg_temp.check(
+  public.pos_save_stock_doc(gen_random_uuid(), 'purchase', jsonb_build_array(jsonb_build_object('variant_id', :'salt', 'qty', 1, 'rate_paise', 100))) ->> 'ok' = 'false',
+  'purchase needs a supplier');
+
+-- challans --------------------------------------------------------------------
+select pg_temp.check(
+  (public.pos_save_stock_doc('f0000000-0000-0000-0000-000000000002', 'challan_out',
+     jsonb_build_array(jsonb_build_object('variant_id', :'salt', 'qty', 20)), null, null, null, null, 'damaged') ->> 'ok')::boolean,
+  'challan out saved without rate');
+select pg_temp.check((select stock_qty from public.product_variants where sku = '1002') = 0, 'challan out takes stock (not below 0)');
+select pg_temp.check(
+  (public.pos_save_stock_doc('f0000000-0000-0000-0000-000000000003', 'challan_in',
+     jsonb_build_array(jsonb_build_object('variant_id', :'salt', 'qty', 7)), 'Shree Traders') ->> 'ok')::boolean,
+  'challan in saved');
+select pg_temp.check((select stock_qty from public.product_variants where sku = '1002') = 7, 'challan in adds stock');
+select pg_temp.check(
+  (select (public.pos_cancel_stock_doc(id, 'wrong') ->> 'ok')::boolean from public.stock_docs where idempotency_key = 'f0000000-0000-0000-0000-000000000003'),
+  'owner cancels a challan');
+select pg_temp.check((select stock_qty from public.product_variants where sku = '1002') = 0, 'cancel takes the stock back out');
+select pg_temp.check(jsonb_array_length(public.pos_list_stock_docs(current_date, current_date)) = 3, 'list shows today''s documents');
+select pg_temp.check(jsonb_array_length(public.pos_list_stock_docs(current_date, current_date, 'purchase')) = 1, 'list filters by kind');
+select pg_temp.check(jsonb_array_length(public.pos_list_parties()) = 1, 'supplier list');
+
+-- sale after purchase: cost recorded, profit report --------------------------------
+select public.pos_create_bill('e0000000-0000-0000-0000-000000000001',
+  jsonb_build_array(jsonb_build_object('variant_id', :'parle', 'qty', 4)), 'cash');
+select pg_temp.check((select cost_paise from public.pos_bill_items where variant_id = :'parle') = 2000, 'sale keeps the purchase rate as cost');
+select pg_temp.check(
+  (select (r -> 'rows' -> 0 ->> 'qty')::int = 4
+      and (r -> 'rows' -> 0 ->> 'sales_paise')::int = round(10000 * 100.0 / 118)::int
+      and (r -> 'rows' -> 0 ->> 'cost_paise')::int = 8000
+   from public.pos_item_profit(current_date, current_date) r),
+  'item profit: sales without GST vs cost');
+
+select pg_temp.check(
+  (select (r -> 'counter' ->> 'bills')::int = 1 and (r -> 'counter' ->> 'total_paise')::int = 10000
+      and (r -> 'sales_by_rate' -> 0 ->> 'rate')::numeric = 18
+      and (r -> 'hsn' -> 0 ->> 'hsn') = '1905' and (r -> 'hsn' -> 0 ->> 'qty')::int = 4
+      and (r -> 'purchases' ->> 'tax_paise')::int = 8640
+      and jsonb_array_length(r -> 'purchases_by_rate') = 2
+   from public.pos_gst_report(current_date, current_date) r),
+  'GST report: counter by rate, HSN, purchase GST');
+select pg_temp.check(pg_temp.fails($$select public.pos_gst_report(current_date, current_date - 1)$$), 'bad period refused');
+
+-- staff -------------------------------------------------------------------
+set request.jwt.claim.sub = '22222222-2222-2222-2222-222222222222';
+select pg_temp.check(pg_temp.fails($$select public.pos_save_stock_doc(gen_random_uuid(), 'challan_in', '[]')$$), 'staff cannot enter purchases');
+select pg_temp.check(pg_temp.fails($$select public.pos_gst_report(current_date, current_date)$$), 'staff cannot see GST report');
+select pg_temp.check(pg_temp.fails($$select public.pos_item_profit(current_date, current_date)$$), 'staff cannot see profit');
+select pg_temp.check((select count(*) from public.stock_docs) = 0, 'staff cannot read purchase documents');
+reset role;

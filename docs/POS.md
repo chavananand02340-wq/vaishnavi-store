@@ -3,7 +3,8 @@
 Store counter ki billing ab website ke saath hi chalti hai. Item, stock aur bills ek hi database (Supabase) me rehte hain. Counter pe sale ho ya website pe order, dono same stock kam karte hain.
 
 **Phase 1 me kya hai:** item master import (Trade Soft se), barcode billing screen, GST bill print, offline billing, aaj ke bills, bill cancel (owner), stock report aur stock count.
-**Abhi nahi hai (Phase 2/3):** purchase entry, challan, GST/HSN reports (GSTR-1), udhaar/ledger accounting.
+**Phase 2 (ab hai):** purchase entry, challan in/out, GST + HSN report, item-wise profit, Excel download.
+**Abhi nahi hai (Phase 3):** udhaar/ledger accounting, purane bills ka archive.
 
 ## Ek baar ka setup
 
@@ -49,6 +50,24 @@ Billing chalti rehti hai. Bill computer pe save hota hai, "OFF-xxxx" number ke s
 - Counter sale kabhi stock ki wajah se nahi rukti (maal customer ke haath me hai). System me kam stock tha toh stock 0 pe ruk jata hai aur warning aati hai. Phir Items & stock me sahi count bhar do.
 - Website pe stock se zyada order nahi ho sakta.
 - Bill cancel (sirf owner) karne pe stock wapas jud jata hai.
+
+## Purchase & challan (Admin → Purchase & challan, sirf owner)
+
+- **Purchase:** supplier ka bill. Supplier ka naam zaroori hai, GSTIN aur bill no. optional. Items scan/search karo, qty aur **rate bina GST** daalo (jaise supplier bill pe hota hai), GST % chuno. Stock badhta hai aur purchase rate save hota hai (profit isi se nikalta hai). MRP ya sale rate badla ho toh "New MRP / New sale rate" bhar do, item pe update ho jayega.
+- **Challan in:** maal aaya par bill baad me aayega. Stock badhta hai, rate optional.
+- **Challan out:** maal wapas gaya, kharab hua ya dusri jagah bheja. Stock ghat-ta hai (0 se neeche nahi).
+- Galat entry ho toh entry kholke **Cancel** karo, stock ulta ho jata hai.
+
+## Reports (Admin → Reports & GST, sirf owner)
+
+Today / This month / Last month / This FY ya apni dates chuno.
+- Counter sales, Cash / UPI / Card, website orders, purchases.
+- **GST this period:** counter ka GST + website ka GST (andaaza) − purchase pe diya GST = lagbhag kitna bharna hai.
+- GST rate-wise table (CGST/SGST), **HSN summary** (GSTR-1 ke liye), purchases rate-wise.
+- **Item-wise profit:** bikri (bina GST) − purchase rate. Jin items ka purchase rate nahi hai, unka profit "no rate" dikhta hai.
+- **Excel** button: saari sheets ek file me, CA ko bhejne ke liye.
+
+Website orders ka GST andaaza hai (item ka abhi ka GST %, coupon/delivery alag), counter ka exact hai. File karne se pehle CA se check karwao.
 
 ## Storage (free plan)
 

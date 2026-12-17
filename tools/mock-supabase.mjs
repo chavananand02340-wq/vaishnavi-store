@@ -103,6 +103,7 @@ const posItems = variants.map((v, k) => ({
   p: v.sale_price_paise ?? v.price_paise, m: v.mrp_paise, s: v.stock_qty, h: "1905", g: [0, 5, 12, 18][k % 4], w: true, t: iso(60),
 }));
 const posBills = [];
+const stockDocs = [];
 function posBill(a) {
   const lines = (a.p_items ?? []).map((e) => {
     const it = posItems.find((x) => x.id === e.variant_id);
@@ -266,6 +267,32 @@ const server = http.createServer(async (req, res) => {
       const b = posBills.find((x) => x.phone && String(json.p_phone).endsWith(x.phone));
       return send(res, 200, b ? { name: b.customer_name, bills: posBills.filter((x) => x.phone === b.phone).length, total_paise: b.total_paise, last_at: b.billed_at } : null);
     }
+    if (fn === "pos_list_parties") return send(res, 200, [{ id: uuid("pa1"), name: "Shree Traders", gstin: "27AAAAA0000A1Z5" }, { id: uuid("pa2"), name: "Wardha Agencies", gstin: null }]);
+    if (fn === "pos_list_stock_docs") return send(res, 200, stockDocs);
+    if (fn === "pos_save_stock_doc") {
+      const items = (json.p_items ?? []).map((e, i) => {
+        const it = posItems.find((x) => x.id === e.variant_id);
+        const taxable = (e.rate_paise ?? 0) * e.qty;
+        return { id: i + 1, variant_id: e.variant_id, product_name: it?.n ?? "Item", variant_label: it?.l ?? null, hsn_code: it?.h ?? null, gst_rate: e.gst_rate ?? 0, qty: e.qty, rate_paise: e.rate_paise ?? 0, taxable_paise: taxable, tax_paise: Math.round((taxable * (e.gst_rate ?? 0)) / 100) };
+      });
+      const taxable = items.reduce((n, i) => n + i.taxable_paise, 0), tax = items.reduce((n, i) => n + i.tax_paise, 0);
+      const doc = { id: uuid(`d${stockDocs.length}`), doc_no: stockDocs.length + 1, kind: json.p_kind, party_name: json.p_party_name, ref_no: json.p_ref_no, ref_date: json.p_ref_date, doc_date: new Date().toISOString(), item_count: items.reduce((n, i) => n + i.qty, 0), taxable_paise: taxable, tax_paise: tax, total_paise: taxable + tax, notes: json.p_notes, status: "done", cancel_reason: null, items };
+      stockDocs.unshift(doc);
+      return send(res, 200, { ok: true, duplicate: false, doc });
+    }
+    if (fn === "pos_gst_report") return send(res, 200, {
+      from: json.p_from, to: json.p_to,
+      counter: { bills: 42, cancelled: 1, total_paise: 1864500, discount_paise: 3500, round_off_paise: -120, cash_paise: 1102000, upi_paise: 652500, card_paise: 110000 },
+      sales_by_rate: [{ rate: 0, taxable_paise: 412000, tax_paise: 0 }, { rate: 5, taxable_paise: 501905, tax_paise: 25095 }, { rate: 12, taxable_paise: 210714, tax_paise: 25286 }, { rate: 18, taxable_paise: 582627, tax_paise: 104873 }],
+      hsn: [{ hsn: "1905", rate: 18, qty: 210, taxable_paise: 320339, tax_paise: 57661 }, { hsn: "0713", rate: 5, qty: 64, taxable_paise: 501905, tax_paise: 25095 }, { hsn: "2501", rate: 0, qty: 120, taxable_paise: 336000, tax_paise: 0 }, { hsn: "", rate: 18, qty: 31, taxable_paise: 262288, tax_paise: 47212 }],
+      online: { orders: 17, items_paise: 742300, taxable_paise: 690200, by_rate: [{ rate: 5, taxable_paise: 380952, tax_paise: 19048 }, { rate: 18, taxable_paise: 309248, tax_paise: 33052 }] },
+      purchases: { docs: 6, taxable_paise: 1250000, tax_paise: 141000, total_paise: 1391000 },
+      purchases_by_rate: [{ rate: 5, taxable_paise: 700000, tax_paise: 35000 }, { rate: 18, taxable_paise: 550000, tax_paise: 99000 }, { rate: 12, taxable_paise: 58333, tax_paise: 7000 }],
+    });
+    if (fn === "pos_item_profit") return send(res, 200, {
+      rows: posItems.slice(0, 12).map((it, k) => ({ variant_id: it.id, name: it.n, label: it.l, qty: 40 - k * 3, sales_paise: Math.round((it.p * (40 - k * 3) * 100) / (100 + it.g)), cost_paise: k === 5 ? null : Math.round((it.p * 0.84 * (40 - k * 3) * 100) / (100 + it.g)), costed_sales_paise: k === 5 ? null : Math.round((it.p * (40 - k * 3) * 100) / (100 + it.g)), missing_cost: k === 5 })),
+      totals: { sales_paise: 1707246, cost_paise: 1380000, costed_sales_paise: 1650000 },
+    });
     if (fn === "pos_import_items") return send(res, 200, { added: (json.p_rows ?? []).length, updated: 0, unchanged: 0, skipped: 0, errors: [] });
     if (fn === "quote_cart") return send(res, 200, quote(json.p_items ?? [], json.p_pincode, json.p_coupon));
     if (fn === "place_order") return send(res, 200, { ok: true, order_no: 1013, public_token: orders[0].public_token, duplicate: false, total_paise: quote(json.p_items ?? [], null).total_paise });

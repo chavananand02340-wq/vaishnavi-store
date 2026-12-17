@@ -19,6 +19,8 @@ Online grocery ordering for Vaishnavi Store (kirana, Wardha) at **https://vaishn
 | Owner `/admin` | Dashboard, all orders + history, products (sizes, offers, stock, photos), categories, banners, coupons, PIN codes, shop settings, system check |
 | Counter billing `/pos` | Barcode billing for the shop counter (owner + staff), GST bill print (58/80 mm), works offline, today's bills, cancel (owner). Same stock as the website. See [docs/POS.md](docs/POS.md) |
 | Items & stock `/admin/items` | Import ~28,000 items from Trade Soft (Excel/CSV), stock value, low/out of stock, set counted stock |
+| Purchase & challan `/admin/purchase` | Supplier bills (stock in, purchase rate, input GST), challan in/out, cancel reverses stock |
+| Reports & GST `/admin/reports` | Counter/website sales, GST by rate (CGST/SGST), HSN summary, purchase GST, item-wise profit, Excel for the CA |
 | Emails | Customer "order received", owner "new order", customer "we're packing" |
 
 ## Run it locally

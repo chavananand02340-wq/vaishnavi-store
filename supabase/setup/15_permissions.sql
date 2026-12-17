@@ -53,3 +53,10 @@ do $$ begin if to_regprocedure('public.pos_cancel_bill(uuid, text)') is not null
 do $$ begin if to_regprocedure('public.pos_day_summary(date)') is not null then execute 'grant execute on function public.pos_day_summary(date) to authenticated'; end if; end $$;
 do $$ begin if to_regprocedure('public.pos_list_bills(date)') is not null then execute 'grant execute on function public.pos_list_bills(date) to authenticated'; end if; end $$;
 do $$ begin if to_regprocedure('public.pos_customer_by_phone(text)') is not null then execute 'grant execute on function public.pos_customer_by_phone(text) to authenticated'; end if; end $$;
+-- Purchases, challans and reports, parts 30-31
+do $$ begin if to_regprocedure('public.pos_save_stock_doc(uuid, text, jsonb, text, text, text, date, text)') is not null then execute 'grant execute on function public.pos_save_stock_doc(uuid, text, jsonb, text, text, text, date, text) to authenticated'; end if; end $$;
+do $$ begin if to_regprocedure('public.pos_cancel_stock_doc(uuid, text)') is not null then execute 'grant execute on function public.pos_cancel_stock_doc(uuid, text) to authenticated'; end if; end $$;
+do $$ begin if to_regprocedure('public.pos_list_stock_docs(date, date, text)') is not null then execute 'grant execute on function public.pos_list_stock_docs(date, date, text) to authenticated'; end if; end $$;
+do $$ begin if to_regprocedure('public.pos_list_parties()') is not null then execute 'grant execute on function public.pos_list_parties() to authenticated'; end if; end $$;
+do $$ begin if to_regprocedure('public.pos_gst_report(date, date)') is not null then execute 'grant execute on function public.pos_gst_report(date, date) to authenticated'; end if; end $$;
+do $$ begin if to_regprocedure('public.pos_item_profit(date, date, integer)') is not null then execute 'grant execute on function public.pos_item_profit(date, date, integer) to authenticated'; end if; end $$;

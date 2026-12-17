@@ -18,6 +18,8 @@ const OWNER_NAV: Item[] = [
   { href: "/admin/orders", label: "All orders", icon: "orders", hue: "orders", tab: true },
   { href: "/pos", label: "Counter billing", icon: "rupee", hue: "home" },
   { href: "/admin/items", label: "Items & stock", icon: "box", hue: "products" },
+  { href: "/admin/purchase", label: "Purchase & challan", icon: "truck", hue: "products" },
+  { href: "/admin/reports", label: "Reports & GST", icon: "doc", hue: "orders" },
   { href: "/admin/categories", label: "Categories", icon: "tag", hue: "categories" },
   { href: "/admin/coupons", label: "Coupons", icon: "percent", hue: "coupons" },
   { href: "/admin/banners", label: "Banners", icon: "gift", hue: "banners" },
