@@ -59,7 +59,8 @@ begin
         'round_off_paise', coalesce(sum(round_off_paise) filter (where status = 'done'), 0),
         'cash_paise', coalesce(sum(total_paise) filter (where status = 'done' and payment_mode = 'cash'), 0),
         'upi_paise', coalesce(sum(total_paise) filter (where status = 'done' and payment_mode = 'upi'), 0),
-        'card_paise', coalesce(sum(total_paise) filter (where status = 'done' and payment_mode = 'card'), 0))
+        'card_paise', coalesce(sum(total_paise) filter (where status = 'done' and payment_mode = 'card'), 0),
+        'credit_paise', coalesce(sum(total_paise) filter (where status = 'done' and payment_mode = 'credit'), 0))
       from public.pos_bills where billed_at >= v_from and billed_at < v_to),
     'sales_by_rate', coalesce((
       select jsonb_agg(jsonb_build_object('rate', rate, 'taxable_paise', taxable, 'tax_paise', tax) order by rate)

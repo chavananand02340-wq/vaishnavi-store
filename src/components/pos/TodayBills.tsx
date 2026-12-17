@@ -14,6 +14,7 @@ const PAY: Record<string, { label: string; cls: string }> = {
   cash: { label: "CASH", cls: "bg-emerald-100 text-emerald-900" },
   upi: { label: "UPI", cls: "bg-violet-100 text-violet-900" },
   card: { label: "CARD", cls: "bg-sky-100 text-sky-900" },
+  credit: { label: "UDHAAR", cls: "bg-amber-100 text-amber-900" },
 };
 
 type Props = {
@@ -103,19 +104,27 @@ export function TodayBills({ isOwner, pending, onClose, onReprint, onReprintDraf
             <ErrorBox text={error ?? "Couldn't load."} retry={reload} />
           ) : (
             <>
-              <section className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                {[
-                  ["Total", data.sum.total_paise, `${data.sum.bills} bill${data.sum.bills === 1 ? "" : "s"}`],
-                  ["Cash", data.sum.cash_paise, "in drawer"],
-                  ["UPI", data.sum.upi_paise, ""],
-                  ["Card", data.sum.card_paise, ""],
-                ].map(([label, v, note]) => (
-                  <div key={label as string} className="rounded-2xl bg-white p-3 ring-1 ring-line">
-                    <p className="text-[13px] font-semibold text-muted">{label}</p>
-                    <p className="font-display text-[20px] font-extrabold">{formatPaise(v as number)}</p>
-                    {note && <p className="text-[12px] text-muted">{note}</p>}
-                  </div>
-                ))}
+              <section className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                {(() => {
+                  const sm = data.sum;
+                  const rc = sm.received_cash_paise ?? 0;
+                  const rd = (sm.received_upi_paise ?? 0) + (sm.received_card_paise ?? 0);
+                  const cards: [string, number, string][] = [
+                    ["Total sales", sm.total_paise, `${sm.bills} bill${sm.bills === 1 ? "" : "s"}`],
+                    ["Cash in drawer", sm.cash_paise + rc, rc ? `incl. ${formatPaise(rc)} udhaar received` : "cash bills"],
+                    ["UPI", sm.upi_paise + (sm.received_upi_paise ?? 0), ""],
+                    ["Card", sm.card_paise + (sm.received_card_paise ?? 0), ""],
+                    ["Udhaar given", sm.credit_paise ?? 0, "on khata today"],
+                    ["Udhaar received", rc + rd, "cash + UPI + card"],
+                  ];
+                  return cards.map(([label, v, note]) => (
+                    <div key={label} className="rounded-2xl bg-white p-3 ring-1 ring-line">
+                      <p className="text-[13px] font-semibold text-muted">{label}</p>
+                      <p className="font-display text-[20px] font-extrabold">{formatPaise(v)}</p>
+                      {note && <p className="text-[12px] text-muted">{note}</p>}
+                    </div>
+                  ));
+                })()}
               </section>
               {data.sum.cancelled > 0 && <p className="text-[13px] text-muted">{data.sum.cancelled} cancelled bill(s) not counted.</p>}
 

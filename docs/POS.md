@@ -4,7 +4,8 @@ Store counter ki billing ab website ke saath hi chalti hai. Item, stock aur bill
 
 **Phase 1 me kya hai:** item master import (Trade Soft se), barcode billing screen, GST bill print, offline billing, aaj ke bills, bill cancel (owner), stock report aur stock count.
 **Phase 2 (ab hai):** purchase entry, challan in/out, GST + HSN report, item-wise profit, Excel download.
-**Abhi nahi hai (Phase 3):** udhaar/ledger accounting, purane bills ka archive.
+**Udhaar khata (ab hai):** udhaar bill, paisa jama, khata, WhatsApp reminder.
+**Abhi nahi hai:** purane bills ka archive.
 
 ## Ek baar ka setup
 
@@ -73,6 +74,15 @@ Today / This month / Last month / This FY ya apni dates chuno.
 - Website orders: sirf **delivered** orders, delivery date se. Har order line pe order ke waqt ka GST % aur HSN save hota hai. Coupon discount lines me baant ke GST nikalta hai. **Delivery charge** alag dikhta hai (uska GST treatment CA se poochho). Is update se pehle ke orders me item ka us din ka GST % bhara gaya hai, report me "older order lines" likha aata hai.
 - Excel me registers bhi hain: har counter bill, har delivered website order, har purchase (supplier, GSTIN, bill no., CGST/SGST/IGST).
 - File karne se pehle CA se check karwao.
+
+## Udhaar khata (Billing → ₹ Udhaar, owner aur staff dono)
+
+- **Udhaar bill:** billing screen pe payment me **Udhaar (F4)** chuno. Customer ka mobile aur naam zaroori hai. Kuch paise abhi diye ho toh "Paid now" bharo (cash/UPI/card), baaki khate me chala jata hai. Mobile daalte hi purana udhaar baaki dikhta hai, aur limit se upar jaane pe poochta hai.
+- **Paisa jama:** Udhaar khata kholo → customer chuno → amount + cash/UPI/card → Save payment. Uske baad "Send receipt on WhatsApp" se customer ko message bhej sakte ho.
+- **WhatsApp reminder:** jinka baaki hai unke khate me hara button hai, ready message ke saath WhatsApp khulta hai.
+- **Owner:** purane register ka **opening balance** daalo, **correction** (wajah ke saath), customer ki **udhaar limit**, aur galat payment entry cancel.
+- Kuch bhi delete nahi hota. Galat entry cancel hoti hai aur history me dikhti rehti hai. Udhaar bill cancel karne pe (Bills → Cancel bill) woh khate se bhi hat jata hai.
+- Bills (F3) me ab "Cash in drawer" me udhaar ka cash jama bhi juda hota hai, aur "Udhaar given / received" alag dikhte hain.
 
 ## Storage (free plan)
 

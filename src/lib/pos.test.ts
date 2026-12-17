@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { strToU8, zipSync } from "fflate";
-import { addItem, billBreakup, buildIndex, financialYear, mergeItems, parseRupees, periodPreset, searchItems, stockTotals, type PosItem } from "@/lib/pos";
+import { addItem, billBreakup, buildIndex, financialYear, mergeItems, parseRupees, periodPreset, searchItems, stockTotals, whatsappLink, type PosItem } from "@/lib/pos";
+import { receiptHtml } from "@/lib/receipt";
 import { buildImportRows, guessMapping, parseCsv, readXlsx, toTable } from "@/lib/pos-import";
 import { buildXlsx } from "@/lib/xlsx";
 import { buildReportSheets, splitTax } from "@/lib/gst-report";
@@ -178,5 +179,21 @@ describe("report Excel", () => {
   it("splitTax", () => {
     expect(splitTax(1525)).toEqual({ cgst: 762, sgst: 763, igst: 0 });
     expect(splitTax(500, 500)).toEqual({ cgst: 0, sgst: 0, igst: 500 });
+  });
+});
+
+describe("udhaar helpers", () => {
+  it("WhatsApp link uses the Indian number and encodes the message", () => {
+    expect(whatsappLink("+91 98765-43210", "Baaki ₹350 & thanks")).toBe("https://wa.me/919876543210?text=Baaki%20%E2%82%B9350%20%26%20thanks");
+  });
+  it("udhaar receipt shows paid now, on udhaar and total due", () => {
+    const html = receiptHtml(
+      { billNo: 7, billedAt: "2026-12-17T10:00:00Z", customerName: "Ramesh", phone: "9876543210", payment: "credit", lines: [{ name: "Parle-G", label: "250 g", hsn: null, qty: 8, unit: 2500, amount: 20000, mrp: 2500 }], items: 8, subtotal: 20000, discount: 0, roundOff: 0, total: 20000, gst: [], credit: { paidNow: 5000, paidMode: "upi", previous: 50000 } },
+      { name: "Vaishnavi Store", legalName: null, address: null, phone: null, gstin: null, fssai: null },
+    );
+    expect(html).toContain("UDHAAR");
+    expect(html).toContain("Paid now (UPI)");
+    expect(html).toMatch(/On udhaar<\/td><td class="r b">150\.00/);
+    expect(html).toMatch(/Total udhaar now<\/td><td class="r b">650\.00/);
   });
 });

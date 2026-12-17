@@ -26,6 +26,8 @@ export type PrintBill = {
   cancelled?: boolean;
   copy?: boolean;
   cashGiven?: number | null;
+  /** Udhaar bill: paid at the counter now, and the khata balance before this bill (if known). */
+  credit?: { paidNow: number; paidMode: string; previous: number | null };
 };
 export type PrintShop = { name: string; legalName: string | null; address: string | null; phone: string | null; gstin: string | null; fssai: string | null };
 export type PaperWidth = 58 | 80;
@@ -78,7 +80,7 @@ ${shop.fssai ? `<div class="c s">FSSAI: ${esc(shop.fssai)}</div>` : ""}
 <div class="c"><span class="tag">${hasTax ? "TAX INVOICE" : "BILL"}${b.copy ? " (COPY)" : ""}${b.cancelled ? " - CANCELLED" : ""}</span></div>
 <hr>
 <table><tr><td>Bill: <b>${esc(billLabel(b.billNo, b.offlineRef))}</b>${b.billNo != null ? ` <span class="s">FY ${financialYear(when)}</span>` : ""}</td><td class="r">${date}</td></tr>
-<tr><td>${esc(b.payment.toUpperCase())}</td><td class="r">${time}</td></tr>
+<tr><td>${esc(b.payment === "credit" ? "UDHAAR" : b.payment.toUpperCase())}</td><td class="r">${time}</td></tr>
 ${b.customerName || b.phone ? `<tr><td colspan="2">${esc([b.customerName, b.phone].filter(Boolean).join(" · "))}</td></tr>` : ""}</table>
 ${b.billNo == null ? `<div class="c s">Saved offline. Final bill no. after sync.</div>` : ""}
 <hr>
@@ -89,6 +91,9 @@ ${b.billNo == null ? `<div class="c s">Saved offline. Final bill no. after sync.
 ${b.discount ? `<tr><td>Discount</td><td class="r">-${rs(b.discount)}</td></tr>` : ""}
 ${b.roundOff ? `<tr><td>Round off</td><td class="r">${b.roundOff > 0 ? "+" : "-"}${rs(Math.abs(b.roundOff))}</td></tr>` : ""}
 <tr><td class="big">TOTAL</td><td class="r big">₹${rs(b.total)}</td></tr>
+${b.credit ? `<tr><td>Paid now (${esc(b.credit.paidMode.toUpperCase())})</td><td class="r">${rs(b.credit.paidNow)}</td></tr>
+<tr><td class="b">On udhaar</td><td class="r b">${rs(b.total - b.credit.paidNow)}</td></tr>
+${b.credit.previous != null ? `<tr><td>Old balance</td><td class="r">${rs(b.credit.previous)}</td></tr><tr><td class="b">Total udhaar now</td><td class="r b">${rs(b.credit.previous + b.total - b.credit.paidNow)}</td></tr>` : ""}` : ""}
 ${b.cashGiven != null && change != null ? `<tr><td>Cash given</td><td class="r">${rs(b.cashGiven)}</td></tr><tr><td>Change</td><td class="r b">${rs(change)}</td></tr>` : ""}
 </table>
 ${gstRows ? `<hr><table><tr><th>GST</th><th>Taxable</th><th>CGST</th><th>SGST</th></tr>${gstRows}</table><div class="s">Prices include GST.</div>` : ""}

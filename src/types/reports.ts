@@ -7,7 +7,7 @@ export type HsnRow = { hsn: string; rate: number; qty: number; taxable_paise: nu
 export type GstReport = {
   from: string;
   to: string;
-  counter: { bills: number; cancelled: number; total_paise: number; discount_paise: number; round_off_paise: number; cash_paise: number; upi_paise: number; card_paise: number };
+  counter: { bills: number; cancelled: number; total_paise: number; discount_paise: number; round_off_paise: number; cash_paise: number; upi_paise: number; card_paise: number; credit_paise?: number };
   sales_by_rate: RateRow[];
   hsn: HsnRow[];
   /** Delivered website orders in the period (by delivery date). */

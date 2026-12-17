@@ -180,7 +180,7 @@ export default function ReportsPage() {
         <>
           <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
             <Stat label="Counter sales" value={formatPaise(g.counter.total_paise)} note={`${g.counter.bills} bills${g.counter.cancelled ? ` · ${g.counter.cancelled} cancelled` : ""}`} />
-            <Stat label="Cash · UPI · Card" value={formatPaise(g.counter.cash_paise)} note={`UPI ${formatPaise(g.counter.upi_paise)} · Card ${formatPaise(g.counter.card_paise)}`} />
+            <Stat label="Cash · UPI · Card" value={formatPaise(g.counter.cash_paise)} note={`UPI ${formatPaise(g.counter.upi_paise)} · Card ${formatPaise(g.counter.card_paise)}${g.counter.credit_paise ? ` · Udhaar ${formatPaise(g.counter.credit_paise)}` : ""}`} />
             <Stat label="Website orders" value={formatPaise(g.online.total_paise)} note={`${g.online.orders} delivered · delivery ${formatPaise(g.online.delivery_paise)}`} />
             <Stat label="Purchases" value={formatPaise(g.purchases.total_paise)} note={`${g.purchases.docs} supplier bills`} />
           </div>
