@@ -44,13 +44,14 @@ select pg_temp.check((select purchase_price_paise = 2000 and mrp_paise = 2600 an
   'purchase updates cost, MRP and selling rate');
 select pg_temp.check((select gstin = '27AAAAA0000A1Z5' from public.parties where name = 'Shree Traders'), 'supplier saved with GSTIN');
 select pg_temp.check(
-  (public.pos_save_stock_doc('f0000000-0000-0000-0000-000000000001', 'purchase', '[]', 'X') ->> 'duplicate')::boolean,
+  (public.pos_save_stock_doc('f0000000-0000-0000-0000-000000000001', 'purchase', '[]', 'Shree Traders') ->> 'duplicate')::boolean,
   'same purchase sent twice is saved once');
 select pg_temp.check((select stock_qty from public.product_variants where sku = '1001') = 34, 'no double stock');
 select pg_temp.check(
   public.pos_save_stock_doc(gen_random_uuid(), 'purchase', jsonb_build_array(jsonb_build_object('variant_id', :'salt', 'qty', 1, 'rate_paise', 0)), 'Shree Traders') ->> 'ok' = 'false',
   'purchase without rate refused');
 select pg_temp.check((select stock_qty from public.product_variants where sku = '1002') = 15, 'refused purchase changed nothing');
+select pg_temp.check(public.pos_save_stock_doc(gen_random_uuid(), 'challan_in', null) ->> 'ok' = 'false', 'entry with null items refused');
 select pg_temp.check(
   public.pos_save_stock_doc(gen_random_uuid(), 'purchase', jsonb_build_array(jsonb_build_object('variant_id', :'salt', 'qty', 1, 'rate_paise', 100))) ->> 'ok' = 'false',
   'purchase needs a supplier');
@@ -104,6 +105,11 @@ select pg_temp.check(
 select public.pos_create_bill('e0000000-0000-0000-0000-000000000001',
   jsonb_build_array(jsonb_build_object('variant_id', :'parle', 'qty', 4)), 'cash');
 select pg_temp.check((select cost_paise from public.pos_bill_items where variant_id = :'parle') = 2000, 'sale keeps the purchase rate as cost');
+reset role;
+select pg_temp.check(exists (select 1 from pg_trigger where tgname = 'pos_bill_items_cost' and tgrelid = 'public.pos_bill_items'::regclass and not tgisinternal),
+  'cost snapshot trigger is in place after every setup part (incl. 28 and 33 re-run)');
+set role authenticated;
+set request.jwt.claim.sub = '11111111-1111-1111-1111-111111111111';
 select pg_temp.check(
   (select (r -> 'rows' -> 0 ->> 'qty')::int = 4
       and (r -> 'rows' -> 0 ->> 'sales_paise')::int = round(10000 * 100.0 / 118)::int

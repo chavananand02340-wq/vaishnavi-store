@@ -105,6 +105,8 @@ revoke all on function private.stock_doc_json(uuid) from public, anon, authentic
 -- p_items: [{ variant_id, qty, rate_paise, gst_rate?, mrp_paise?, sale_price_paise? }]
 --   gst_rate: if given, also saved on the item. mrp / sale price: if given (purchase
 --   or challan in), the item's MRP / selling rate are updated too.
+-- Order: checks → one lock per key → read and check every line → write. Any refusal
+-- rolls back the whole call (no stock change, no supplier, no document).
 create or replace function public.pos_save_stock_doc(
   p_key uuid,
   p_kind text,
@@ -116,7 +118,8 @@ create or replace function public.pos_save_stock_doc(
   p_notes text default null)
 returns jsonb language plpgsql security definer set search_path = '' as $$
 declare
-  v_existing uuid;
+  c_gst constant numeric[] := array[0, 0.25, 1.5, 3, 5, 12, 18, 28, 40];
+  v_existing public.stock_docs;
   v_doc uuid;
   v_party uuid;
   v_pname text := nullif(left(regexp_replace(trim(coalesce(p_party_name, '')), '\s+', ' ', 'g'), 120), '');
@@ -138,47 +141,89 @@ declare
   v_store_gstin text;
   v_igst boolean := false;
   v_short text;
+  k integer := 0;
+  v_err_msg text;
 begin
   if not public.is_owner() then
     raise exception 'Only the owner can enter purchases and challans' using errcode = '42501';
   end if;
-  select id into v_existing from public.stock_docs where idempotency_key = p_key;
-  if v_existing is not null then
-    return jsonb_build_object('ok', true, 'duplicate', true, 'doc', private.stock_doc_json(v_existing));
+  if p_key is null then
+    return jsonb_build_object('ok', false, 'code', 'invalid', 'message', 'Missing entry key. Refresh the page and try again.');
   end if;
   if coalesce(p_kind, '') not in ('purchase', 'challan_in', 'challan_out') then
-    return jsonb_build_object('ok', false, 'message', 'Choose purchase, challan in or challan out.');
+    return jsonb_build_object('ok', false, 'code', 'invalid', 'message', 'Choose purchase, challan in or challan out.');
   end if;
-  if jsonb_typeof(p_items) <> 'array' or jsonb_array_length(p_items) = 0 then
-    return jsonb_build_object('ok', false, 'message', 'Add at least one item.');
+
+  -- One key at a time; the same entry sent twice is saved once.
+  perform pg_advisory_xact_lock(hashtextextended('stock_doc:' || p_key::text, 0));
+  select * into v_existing from public.stock_docs where idempotency_key = p_key;
+  if found then
+    if v_existing.kind <> p_kind or v_existing.party_name is distinct from v_pname then
+      return jsonb_build_object('ok', false, 'code', 'key_reused',
+        'message', 'This entry key was already used for a different entry. Refresh the page and try again.');
+    end if;
+    return jsonb_build_object('ok', true, 'duplicate', true, 'doc', private.stock_doc_json(v_existing.id));
+  end if;
+
+  if p_items is null or jsonb_typeof(p_items) is distinct from 'array' then
+    return jsonb_build_object('ok', false, 'code', 'invalid', 'message', 'Add at least one item.');
+  end if;
+  if jsonb_array_length(p_items) = 0 then
+    return jsonb_build_object('ok', false, 'code', 'invalid', 'message', 'Add at least one item.');
   end if;
   if jsonb_array_length(p_items) > 500 then
-    return jsonb_build_object('ok', false, 'message', 'Too many lines (max 500).');
+    return jsonb_build_object('ok', false, 'code', 'invalid', 'message', 'Too many lines (max 500).');
   end if;
-  if p_kind = 'purchase' and v_pname is null then
-    return jsonb_build_object('ok', false, 'message', 'Write the supplier name.');
+  if p_kind = 'purchase' and (v_pname is null or length(v_pname) < 2) then
+    return jsonb_build_object('ok', false, 'code', 'invalid', 'message', 'Write the supplier name.');
   end if;
   if v_gstin is not null and v_gstin !~ '^[0-9]{2}[A-Z0-9]{13}$' then
-    return jsonb_build_object('ok', false, 'message', 'GSTIN should be 15 letters/numbers.');
+    return jsonb_build_object('ok', false, 'code', 'invalid', 'message', 'GSTIN should be 15 letters/numbers.');
   end if;
 
-  -- Supplier: find by name, create if new, keep the GSTIN.
-  if v_pname is not null and length(v_pname) >= 2 then
-    select id into v_party from public.parties where lower(name) = lower(v_pname);
-    if v_party is null then
-      insert into public.parties (name, gstin) values (v_pname, v_gstin) returning id into v_party;
-    elsif v_gstin is not null then
-      update public.parties set gstin = v_gstin where id = v_party and gstin is distinct from v_gstin;
+  -- Read and check every line before anything is written.
+  for e in select * from jsonb_array_elements(p_items) loop
+    k := k + 1;
+    if jsonb_typeof(e) is distinct from 'object' then
+      raise exception 'Line %: not an item.', k using errcode = '22023';
     end if;
-  end if;
+    if coalesce(e ->> 'variant_id', '') !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then
+      raise exception 'Line %: item not found. Remove it and add again.', k using errcode = '22023';
+    end if;
+    if coalesce(e ->> 'qty', '') !~ '^[0-9]{1,6}$' or (e ->> 'qty')::integer not between 1 and 100000 then
+      raise exception 'Line %: quantity must be a whole number from 1 to 1,00,000.', k using errcode = '22023';
+    end if;
+    if coalesce(e ->> 'rate_paise', '0') !~ '^[0-9]{1,9}$'
+       or coalesce(e ->> 'mrp_paise', '0') !~ '^[0-9]{1,9}$'
+       or coalesce(e ->> 'sale_price_paise', '0') !~ '^[0-9]{1,9}$' then
+      raise exception 'Line %: rates must be whole paise.', k using errcode = '22023';
+    end if;
+    if e ? 'gst_rate' and jsonb_typeof(e -> 'gst_rate') <> 'null'
+       and (jsonb_typeof(e -> 'gst_rate') <> 'number' or (e ->> 'gst_rate')::numeric <> all (c_gst)) then
+      raise exception 'Line %: GST % is not a valid rate.', k, e ->> 'gst_rate' using errcode = '22023';
+    end if;
+  end loop;
 
+  -- Lock the items in a fixed order (no deadlocks with the counter or the website).
   perform 1 from public.product_variants
     where id in (select (x ->> 'variant_id')::uuid from jsonb_array_elements(p_items) x)
     order by id for update;
 
-  -- Challan out can't send more than the system has. The same item on several
-  -- lines is added up first. (Counter sales are different: the item is in the
-  -- customer's hand, so they are never blocked.)
+  k := 0;
+  for e in select * from jsonb_array_elements(p_items) loop
+    k := k + 1;
+    select * into v from public.product_variants where id = (e ->> 'variant_id')::uuid;
+    if not found then
+      raise exception 'Line %: an item was deleted. Remove it and try again.', k using errcode = '22023';
+    end if;
+    if p_kind = 'purchase' and coalesce((e ->> 'rate_paise')::integer, 0) = 0 then
+      select name into v_name from public.products where id = v.product_id;
+      raise exception 'Write the purchase rate for %', v_name using errcode = '22023';
+    end if;
+  end loop;
+
+  -- Challan out can't send more than the system has (the same item on several lines is added up).
+  -- Counter sales are different: the item is in the customer's hand, so they are never blocked.
   if p_kind = 'challan_out' then
     select string_agg(format('%s: stock %s, entered %s', p.name, v2.stock_qty, x.qty), '; ' order by p.name)
       into v_short
@@ -189,6 +234,20 @@ begin
     where x.qty > v2.stock_qty;
     if v_short is not null then
       raise exception 'More than the stock in the system. %', v_short using errcode = '22023';
+    end if;
+  end if;
+
+  -- Write ---------------------------------------------------------------------------
+  -- Supplier: find by name (any case), create if new, keep the GSTIN. Safe if two entries add it at once.
+  if v_pname is not null and length(v_pname) >= 2 then
+    insert into public.parties (name, gstin) values (v_pname, v_gstin)
+      on conflict ((lower(name))) do nothing
+      returning id into v_party;
+    if v_party is null then
+      select id into v_party from public.parties where lower(name) = lower(v_pname);
+      if v_gstin is not null then
+        update public.parties set gstin = v_gstin where id = v_party and gstin is distinct from v_gstin;
+      end if;
     end if;
   end if;
 
@@ -203,27 +262,12 @@ begin
 
   for e in select * from jsonb_array_elements(p_items) loop
     select * into v from public.product_variants where id = (e ->> 'variant_id')::uuid;
-    if not found then
-      raise exception 'An item was deleted. Remove it and try again.' using errcode = '22023';
-    end if;
     select name into v_name from public.products where id = v.product_id;
     v_qty := (e ->> 'qty')::integer;
-    v_rate := coalesce(nullif(e ->> 'rate_paise', '')::integer, 0);
-    v_gst := coalesce(nullif(e ->> 'gst_rate', '')::numeric, v.gst_rate);
-    v_mrp := nullif(e ->> 'mrp_paise', '')::integer;
-    v_sale := nullif(e ->> 'sale_price_paise', '')::integer;
-    if v_qty is null or v_qty < 1 or v_qty > 100000 then
-      raise exception 'Quantity must be 1 or more for %', v_name using errcode = '22023';
-    end if;
-    if v_rate < 0 or v_rate > 100000000 then
-      raise exception 'Rate is not valid for %', v_name using errcode = '22023';
-    end if;
-    if v_gst not in (0, 0.25, 1.5, 3, 5, 12, 18, 28, 40) then
-      raise exception 'GST % is not valid for %', v_gst, v_name using errcode = '22023';
-    end if;
-    if p_kind = 'purchase' and v_rate = 0 then
-      raise exception 'Write the purchase rate for %', v_name using errcode = '22023';
-    end if;
+    v_rate := coalesce((e ->> 'rate_paise')::integer, 0);
+    v_gst := coalesce((e ->> 'gst_rate')::numeric, v.gst_rate);
+    v_mrp := (e ->> 'mrp_paise')::integer;
+    v_sale := (e ->> 'sale_price_paise')::integer;
 
     v_taxable := v_rate::bigint * v_qty;
     v_tax := round(v_taxable * v_gst / 100.0)::bigint;
@@ -255,14 +299,22 @@ begin
 
   return jsonb_build_object('ok', true, 'duplicate', false, 'doc', private.stock_doc_json(v_doc));
 exception when sqlstate '22023' then
-  return jsonb_build_object('ok', false, 'message', sqlerrm);
+  get stacked diagnostics v_err_msg = message_text;
+  return jsonb_build_object('ok', false, 'code', 'invalid', 'message', v_err_msg);
 end $$;
 
--- ---------- Cancel (owner): stock goes back ------------------------------
+-- ---------- Cancel (owner) ------------------------------------------------
+-- challan_out: stock comes back (always safe).
+-- purchase / challan_in: the stock must still be there. If some was already sold or sent
+-- out, the cancel is refused with the items and their stock, so the owner can decide
+-- (e.g. challan out the rest, or correct the count first). Stock is never forced to 0.
+-- Item prices changed by the purchase (MRP, sale rate, purchase rate) are not reverted.
+-- Cancelling again changes nothing and writes no audit row.
 create or replace function public.pos_cancel_stock_doc(p_id uuid, p_reason text)
 returns jsonb language plpgsql security definer set search_path = '' as $$
 declare
   d public.stock_docs;
+  v_short text;
 begin
   if not public.is_owner() then
     raise exception 'Not allowed' using errcode = '42501';
@@ -271,17 +323,37 @@ begin
   if not found then
     return jsonb_build_object('ok', false, 'message', 'Not found.');
   end if;
-  if d.status = 'done' then
-    update public.product_variants v
-      set stock_qty = case when d.kind = 'challan_out' then v.stock_qty + x.qty else greatest(v.stock_qty - x.qty, 0) end
-      from (select variant_id, sum(qty)::integer as qty from public.stock_doc_items
-            where doc_id = p_id and variant_id is not null group by variant_id) x
-      where v.id = x.variant_id;
-    update public.stock_docs set status = 'cancelled', cancelled_at = now(),
-      cancel_reason = nullif(left(trim(coalesce(p_reason, '')), 200), '') where id = p_id;
-    insert into public.audit_log (actor, action, entity, entity_id, details)
-    values (auth.uid(), 'cancel', 'stock_docs', p_id::text, jsonb_build_object('kind', d.kind, 'doc_no', d.doc_no, 'reason', p_reason));
+  if d.status = 'cancelled' then
+    return jsonb_build_object('ok', true, 'already', true, 'doc', private.stock_doc_json(p_id));
   end if;
+
+  perform 1 from public.product_variants
+    where id in (select variant_id from public.stock_doc_items where doc_id = p_id and variant_id is not null)
+    order by id for update;
+
+  if d.kind in ('purchase', 'challan_in') then
+    select string_agg(format('%s: stock %s, this entry added %s', p.name, v.stock_qty, x.qty), '; ' order by p.name)
+      into v_short
+    from (select variant_id, sum(qty)::integer as qty from public.stock_doc_items
+          where doc_id = p_id and variant_id is not null group by variant_id) x
+    join public.product_variants v on v.id = x.variant_id
+    join public.products p on p.id = v.product_id
+    where v.stock_qty < x.qty;
+    if v_short is not null then
+      return jsonb_build_object('ok', false, 'code', 'stock_used',
+        'message', 'Can''t cancel: some of this stock is already sold or sent out. ' || v_short);
+    end if;
+  end if;
+
+  update public.product_variants v
+    set stock_qty = case when d.kind = 'challan_out' then v.stock_qty + x.qty else v.stock_qty - x.qty end
+    from (select variant_id, sum(qty)::integer as qty from public.stock_doc_items
+          where doc_id = p_id and variant_id is not null group by variant_id) x
+    where v.id = x.variant_id;
+  update public.stock_docs set status = 'cancelled', cancelled_at = now(),
+    cancel_reason = nullif(left(trim(coalesce(p_reason, '')), 200), '') where id = p_id;
+  insert into public.audit_log (actor, action, entity, entity_id, details)
+  values (auth.uid(), 'cancel', 'stock_docs', p_id::text, jsonb_build_object('kind', d.kind, 'doc_no', d.doc_no, 'reason', p_reason));
   return jsonb_build_object('ok', true, 'doc', private.stock_doc_json(p_id));
 end $$;
 

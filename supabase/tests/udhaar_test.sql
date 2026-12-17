@@ -44,7 +44,8 @@ select pg_temp.check(
   'second udhaar bill with ₹50 paid now (UPI)');
 select pg_temp.check((select (public.pos_customer_by_phone('9876543210') ->> 'balance_paise')::int = 50000 + 20000 - 5000 and name = 'Ramesh Kale' from public.customers where phone = '9876543210'),
   'balance = 500 + 200 − 50; existing name kept');
-select pg_temp.check(pg_temp.fails(format($$select public.pos_create_bill(gen_random_uuid(), '[{"variant_id":"%s","qty":1}]', 'credit', 0, 'Ramesh', '9876543210', null, 9999)$$, :'parle')),
+select pg_temp.check(
+  public.pos_create_bill(gen_random_uuid(), jsonb_build_array(jsonb_build_object('variant_id', :'parle', 'qty', 1)), 'credit', 0, 'Ramesh', '9876543210', null, 9999) ->> 'ok' = 'false',
   'paid now more than the bill is refused');
 select pg_temp.check((select stock_qty from public.product_variants where sku = '1001') = 72, 'refused bill took no stock');
 select pg_temp.check((select count(*) from public.pos_bills) = 2, 'refused bill not saved');
@@ -57,6 +58,8 @@ select pg_temp.check(
   (public.pos_receive_payment('d0000000-0000-0000-0000-000000000001', :'ramesh', 30000, 'cash') ->> 'balance_paise')::int = 35000,
   'same payment sent twice is counted once');
 select pg_temp.check(public.pos_receive_payment(gen_random_uuid(), :'ramesh', 0, 'cash') ->> 'ok' = 'false', 'zero payment refused');
+select pg_temp.check(public.pos_receive_payment(null, :'ramesh', 1000, 'cash') ->> 'ok' = 'false', 'payment without a key refused (no unguarded duplicates)');
+select pg_temp.check((public.pos_customer_by_phone('9876543210') ->> 'balance_paise')::int = 35000, 'refused payment changed nothing');
 
 select pg_temp.check(
   (select (s ->> 'balance_paise')::int = 35000 and jsonb_array_length(s -> 'entries') = 4
@@ -101,6 +104,15 @@ select pg_temp.check(
   (select (public.pos_cancel_ledger_entry(id, 'entered twice') ->> 'balance_paise')::int = 65000
    from public.customer_ledger where idempotency_key = 'd0000000-0000-0000-0000-000000000001'),
   'owner cancels a wrong payment: balance back to ₹650');
+select pg_temp.check(
+  (select (public.pos_cancel_ledger_entry(id, 'entered twice') ->> 'already')::boolean
+   from public.customer_ledger where idempotency_key = 'd0000000-0000-0000-0000-000000000001'),
+  'cancelling it again does nothing');
+reset role;
+select pg_temp.check((select count(*) from public.audit_log where entity = 'customer_ledger') = 1, 'only one audit entry for that cancel');
+set role authenticated;
+set request.jwt.claim.sub = '11111111-1111-1111-1111-111111111111';
+select pg_temp.check(public.pos_ledger_entry(null, :'sunita', 'opening', 100) ->> 'ok' = 'false', 'opening balance without a key refused');
 select pg_temp.check(
   (select (public.pos_cancel_bill(id, 'returned') ->> 'ok')::boolean from public.pos_bills where idempotency_key = 'e0000000-0000-0000-0000-000000000002'),
   'owner cancels the second udhaar bill');

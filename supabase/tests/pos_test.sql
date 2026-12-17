@@ -129,6 +129,28 @@ select pg_temp.check(
 
 select pg_temp.check(
   public.pos_create_bill('e0000000-0000-0000-0000-000000000004', '[]', 'cash') ->> 'code' = 'empty', 'empty bill refused');
+select pg_temp.check(public.pos_create_bill(gen_random_uuid(), null, 'cash') ->> 'code' = 'empty', 'null items refused (no empty bill)');
+select pg_temp.check(public.pos_create_bill(gen_random_uuid(), '{"a":1}', 'cash') ->> 'code' = 'empty', 'items that are not a list refused');
+select pg_temp.check(
+  (select r ->> 'ok' = 'false' and r ->> 'message' ilike '%quantity%'
+   from public.pos_create_bill(gen_random_uuid(), jsonb_build_array(
+     jsonb_build_object('variant_id', (select id from public.product_variants where sku = '1004'), 'qty', 2),
+     jsonb_build_object('name', 'Pen', 'qty', 0, 'price_paise', 1000)), 'cash') r),
+  'bill with a bad second line refused');
+select pg_temp.check((select stock_qty from public.product_variants where sku = '1004') = 9,
+  'refused bill: stock of the earlier good line was NOT taken');
+select pg_temp.check(
+  (select r ->> 'code' = 'missing_item'
+   from public.pos_create_bill(gen_random_uuid(), jsonb_build_array(
+     jsonb_build_object('variant_id', (select id from public.product_variants where sku = '1004'), 'qty', 2),
+     jsonb_build_object('variant_id', gen_random_uuid(), 'qty', 1)), 'cash') r)
+  and (select stock_qty from public.product_variants where sku = '1004') = 9,
+  'deleted item in the bill: refused, earlier lines not taken from stock');
+select pg_temp.check(
+  public.pos_create_bill(gen_random_uuid(), jsonb_build_array(
+     jsonb_build_object('variant_id', (select id from public.product_variants where sku = '1004'), 'qty', 1)), 'cash', 999999) ->> 'ok' = 'false'
+  and (select stock_qty from public.product_variants where sku = '1004') = 9,
+  'discount bigger than the bill: refused after the item loop, stock untouched');
 select pg_temp.check(
   public.pos_create_bill('e0000000-0000-0000-0000-000000000004', '[{"name":"Pen","qty":1,"price_paise":999}]', 'credit') ->> 'code' = 'invalid',
   'unknown payment mode refused');
@@ -180,14 +202,14 @@ set request.jwt.claim.sub = '11111111-1111-1111-1111-111111111111';
 select pg_temp.check(
   (select (public.pos_cancel_bill(id, 'wrong item') ->> 'ok')::boolean from public.pos_bills where idempotency_key = 'e0000000-0000-0000-0000-000000000002'),
   'owner cancels a bill');
-select pg_temp.check((select stock_qty from public.product_variants where sku = '1003') = 3, 'cancel puts the sold stock back');
+select pg_temp.check((select stock_qty from public.product_variants where sku = '1003') = 1, 'cancel puts back what the bill really took (1 of the 3 sold)');
 select pg_temp.check((select (s ->> 'bills')::int = 2 and (s ->> 'cancelled')::int = 1 from public.pos_day_summary() s),
   'cancelled bill left out of the day total');
 select pg_temp.check(
   (select (r ->> 'total')::int = 1 and (r -> 'rows' -> 0 ->> 'sku') = '1003' from public.pos_stock_report('8901030704215') r),
   'stock report finds an item by barcode');
 select pg_temp.check(
-  (select (r ->> 'total')::int = 2 from public.pos_stock_report(null, 'low') r),  -- salt (3) + surf (3 after cancel)
+  (select (r ->> 'total')::int = 2 from public.pos_stock_report(null, 'low') r),  -- salt (3) + surf (1 after cancel)
   'stock report low-stock filter (1 to 5 left)');
 select public.pos_set_stock((select id from public.product_variants where sku = '1004'), 25);
 select pg_temp.check((select stock_qty from public.product_variants where sku = '1004') = 25, 'owner sets counted stock');
