@@ -79,12 +79,24 @@ revoke all on function private.pos_bill_json(uuid) from public, anon, authentica
 -- ---------- Make a bill ------------------------------------------------
 -- p_items: [{ variant_id, qty, price_paise? }]  or a loose item without variant:
 --          [{ name, qty, price_paise, gst_rate? }]
--- Returns { ok, duplicate, bill, short: [{variant_id, name, had, sold}] }.
--- Stock never blocks a counter sale (the item is in the customer's hand); if the
--- system showed less, stock goes to 0 and the item is listed in "short" so the
--- owner can fix the count.
--- p_payment_mode 'credit' (udhaar, part 33) needs the customer's name and mobile; part of it
--- can be paid at once (p_paid_now_paise, by p_paid_mode). The rest goes on their khata.
+-- p_payment_mode: cash | upi | card | credit (udhaar, part 33: needs name + 10-digit mobile;
+--   p_paid_now_paise is paid at once by p_paid_mode, the rest goes on the customer's khata).
+-- Returns { ok, duplicate, bill, short: [{variant_id, name, had, sold}] } or { ok:false, code, message }.
+--
+-- Order of work (so a refused bill can never leave anything half-done):
+--   1. checks that need no lock (role, key, payment, customer)
+--   2. one lock per bill key, so the same bill sent twice at once is saved once
+--   3. read every line and check it (types, quantity, rate, GST, item exists, money fits)
+--   4. only then: take stock, save the bill, its lines and the khata entries
+-- Every refusal from step 3 on is raised and caught at the end, which rolls back the whole call.
+--
+-- Stock never blocks a counter sale (the item is in the customer's hand). If the system had
+-- less, stock stops at 0, each line records what it really took (stock_deducted) and the item
+-- is listed in "short" so the owner can fix the count. Cancelling puts back only what was taken.
+alter table public.pos_bill_items add column if not exists stock_deducted integer check (stock_deducted >= 0);
+comment on column public.pos_bill_items.stock_deducted is
+  'Units this line really took from stock (null = bill made before this column; then the full qty is assumed).';
+
 drop function if exists public.pos_create_bill(uuid, jsonb, text, integer, text, text, timestamptz);
 create or replace function public.pos_create_bill(
   p_key uuid,
@@ -98,7 +110,9 @@ create or replace function public.pos_create_bill(
   p_paid_mode text default 'cash')
 returns jsonb language plpgsql security definer set search_path = '' as $$
 declare
-  v_existing uuid;
+  c_max_line constant bigint := 2000000000;      -- ₹2 crore: biggest line / bill the integer columns hold safely
+  c_gst constant numeric[] := array[0, 0.25, 1.5, 3, 5, 12, 18, 28, 40];
+  v_existing public.pos_bills;
   v_bill uuid;
   e jsonb;
   v public.product_variants;
@@ -106,20 +120,23 @@ declare
   v_lines jsonb := '[]'::jsonb;
   v_short jsonb := '[]'::jsonb;
   v_qty integer;
-  v_unit integer;
+  v_unit bigint;
   v_list integer;
   v_gst numeric;
-  v_sub integer := 0;
+  v_vid uuid;
+  v_sub bigint := 0;
   v_disc integer := greatest(coalesce(p_discount_paise, 0), 0);
+  v_paid integer := coalesce(p_paid_now_paise, 0);
   v_after integer;
   v_round integer;
+  v_total integer;
   v_phone text := nullif(right(regexp_replace(coalesce(p_phone, ''), '\D', '', 'g'), 10), '');
   v_when timestamptz := coalesce(p_billed_at, now());
   l jsonb;
   k integer := 0;
   n integer;
+  v_line bigint;
   v_share integer;
-  v_left integer;
   v_net integer;
   v_taxable integer;
   v_tax_total integer := 0;
@@ -127,27 +144,26 @@ declare
   v_count integer := 0;
   v_shares integer[] := '{}';
   v_big integer;
-  v_big_val integer;
+  v_big_val bigint;
+  v_had integer;
+  v_take integer;
   v_err_hint text;
   v_err_msg text;
 begin
+  -- 1. checks that need no lock --------------------------------------------
   if not public.is_team_member() then
     raise exception 'Not allowed' using errcode = '42501';
   end if;
   if p_key is null then
-    raise exception 'Missing bill key' using errcode = '22023';
+    return jsonb_build_object('ok', false, 'code', 'invalid', 'message', 'Missing bill key. Refresh the page and try again.');
   end if;
-
-  -- Same bill sent again (retry / offline queue): return the saved one.
-  select id into v_existing from public.pos_bills where idempotency_key = p_key;
-  if v_existing is not null then
-    return jsonb_build_object('ok', true, 'duplicate', true, 'bill', private.pos_bill_json(v_existing), 'short', '[]'::jsonb);
-  end if;
-
-  if p_items is null or jsonb_typeof(p_items) <> 'array' or jsonb_array_length(p_items) = 0 then
+  if p_items is null or jsonb_typeof(p_items) is distinct from 'array' then
     return jsonb_build_object('ok', false, 'code', 'empty', 'message', 'Add at least one item.');
   end if;
-  n := jsonb_array_length(p_items);
+  n := jsonb_array_length(p_items);   -- safe: p_items is a list here
+  if n = 0 then
+    return jsonb_build_object('ok', false, 'code', 'empty', 'message', 'Add at least one item.');
+  end if;
   if n > 300 then
     return jsonb_build_object('ok', false, 'code', 'too_many', 'message', 'Too many lines in one bill (max 300).');
   end if;
@@ -165,51 +181,91 @@ begin
     if coalesce(p_paid_mode, 'cash') not in ('cash', 'upi', 'card') then
       return jsonb_build_object('ok', false, 'code', 'invalid', 'message', 'Paid-now mode must be cash, UPI or card.');
     end if;
+    if v_paid < 0 then
+      return jsonb_build_object('ok', false, 'code', 'invalid', 'message', 'Paid now can''t be less than ₹0.');
+    end if;
+  else
+    v_paid := 0;
   end if;
   -- Offline bills can arrive late; keep their time unless it is clearly wrong.
   if v_when > now() + interval '10 minutes' or v_when < now() - interval '7 days' then v_when := now(); end if;
 
-  -- Lock the items in a fixed order so two counters can't deadlock.
+  -- 2. one bill key at a time: a retry racing the first send waits, then sees it saved.
+  perform pg_advisory_xact_lock(hashtextextended('pos_bill:' || p_key::text, 0));
+  select * into v_existing from public.pos_bills where idempotency_key = p_key;
+  if found then
+    if v_existing.payment_mode is distinct from p_payment_mode then
+      return jsonb_build_object('ok', false, 'code', 'key_reused',
+        'message', 'This bill key was already used for a different bill. Refresh the page and try again.');
+    end if;
+    return jsonb_build_object('ok', true, 'duplicate', true, 'bill', private.pos_bill_json(v_existing.id), 'short', '[]'::jsonb);
+  end if;
+
+  -- 3. read and check every line (nothing is written yet) ---------------------
+  -- Lock the items in a fixed order so two counters can't deadlock. Ids are checked first.
+  for e in select * from jsonb_array_elements(p_items) loop
+    if jsonb_typeof(e) is distinct from 'object' then
+      raise exception 'Each line must be an item.' using errcode = '22023', hint = 'invalid';
+    end if;
+    if e ? 'variant_id' and jsonb_typeof(e -> 'variant_id') <> 'null'
+       and (e ->> 'variant_id') !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then
+      raise exception 'An item id is not valid. Remove it and add again.' using errcode = '22023', hint = 'missing_item';
+    end if;
+  end loop;
   perform 1 from public.product_variants
     where id in (select (x ->> 'variant_id')::uuid from jsonb_array_elements(p_items) x
-                 where x ->> 'variant_id' is not null)
+                 where jsonb_typeof(x -> 'variant_id') = 'string')
     order by id for update;
 
   for e in select * from jsonb_array_elements(p_items) loop
+    k := k + 1;
+    if coalesce(e ->> 'qty', '') !~ '^[0-9]{1,4}$' or (e ->> 'qty')::integer < 1 then
+      raise exception 'Line %: quantity must be a whole number from 1 to 9999.', k using errcode = '22023', hint = 'invalid';
+    end if;
     v_qty := (e ->> 'qty')::integer;
-    if v_qty is null or v_qty < 1 or v_qty > 9999 then
-      raise exception 'Quantity must be 1 to 9999.' using errcode = '22023', hint = 'invalid';
+    if e ? 'price_paise' and jsonb_typeof(e -> 'price_paise') <> 'null' and coalesce(e ->> 'price_paise', '') !~ '^[0-9]{1,10}$' then
+      raise exception 'Line %: rate must be in whole paise.', k using errcode = '22023', hint = 'invalid';
     end if;
 
-    if e ->> 'variant_id' is not null then
-      select * into v from public.product_variants where id = (e ->> 'variant_id')::uuid;
+    if jsonb_typeof(e -> 'variant_id') = 'string' then
+      v_vid := (e ->> 'variant_id')::uuid;
+      select * into v from public.product_variants where id = v_vid;
       if not found then
         raise exception 'An item was deleted. Remove it and add again.' using errcode = '22023', hint = 'missing_item';
       end if;
       select name into v_name from public.products where id = v.product_id;
       v_list := private.pos_price(v);
-      v_unit := coalesce(nullif(e ->> 'price_paise', '')::integer, v_list);
+      v_unit := coalesce(nullif(e ->> 'price_paise', '')::bigint, v_list);
       v_gst := v.gst_rate;
-      if v.stock_qty < v_qty then
-        v_short := v_short || jsonb_build_object('variant_id', v.id, 'name', v_name, 'had', v.stock_qty, 'sold', v_qty);
-      end if;
-      update public.product_variants set stock_qty = greatest(stock_qty - v_qty, 0) where id = v.id;
       v_lines := v_lines || jsonb_build_object('variant_id', v.id, 'name', v_name, 'label', v.label,
         'hsn', v.hsn_code, 'gst', v_gst, 'mrp', v.mrp_paise, 'list', v_list, 'unit', v_unit, 'qty', v_qty);
     else
       v_name := left(trim(coalesce(e ->> 'name', '')), 120);
-      v_unit := nullif(e ->> 'price_paise', '')::integer;
-      v_gst := coalesce(nullif(e ->> 'gst_rate', '')::numeric, 0);
       if length(v_name) < 1 then v_name := 'Item'; end if;
-      if v_gst not in (0, 0.25, 1.5, 3, 5, 12, 18, 28, 40) then v_gst := 0; end if;
+      v_unit := nullif(e ->> 'price_paise', '')::bigint;
+      if e ? 'gst_rate' and jsonb_typeof(e -> 'gst_rate') <> 'null' then
+        if jsonb_typeof(e -> 'gst_rate') <> 'number' or (e ->> 'gst_rate')::numeric <> all (c_gst) then
+          raise exception 'Line % (%): GST % is not a valid rate.', k, v_name, e ->> 'gst_rate' using errcode = '22023', hint = 'invalid';
+        end if;
+        v_gst := (e ->> 'gst_rate')::numeric;
+      else
+        v_gst := 0;
+      end if;
       v_lines := v_lines || jsonb_build_object('variant_id', null, 'name', v_name, 'label', null,
         'hsn', null, 'gst', v_gst, 'mrp', null, 'list', null, 'unit', v_unit, 'qty', v_qty);
     end if;
 
-    if v_unit is null or v_unit <= 0 or v_unit > 10000000 then
+    if v_unit is null or v_unit <= 0 then
       raise exception 'Rate must be more than ₹0 for %.', v_name using errcode = '22023', hint = 'invalid';
     end if;
-    v_sub := v_sub + v_unit * v_qty;
+    v_line := v_unit * v_qty;
+    if v_unit > 10000000 or v_line > c_max_line then
+      raise exception 'Amount too big for % (max ₹1,00,000 per unit and ₹2 crore per line).', v_name using errcode = '22023', hint = 'invalid';
+    end if;
+    v_sub := v_sub + v_line;
+    if v_sub > c_max_line then
+      raise exception 'Bill too big (max ₹2 crore). Split it into two bills.' using errcode = '22023', hint = 'invalid';
+    end if;
     v_count := v_count + v_qty;
   end loop;
 
@@ -217,65 +273,80 @@ begin
     raise exception 'Discount is more than the bill.' using errcode = '22023', hint = 'invalid';
   end if;
   -- Round to the nearest rupee, as shops do.
-  v_after := v_sub - v_disc;
+  v_after := (v_sub - v_disc)::integer;
   v_round := (round(v_after / 100.0) * 100)::integer - v_after;
-  if p_payment_mode = 'credit' and (coalesce(p_paid_now_paise, 0) < 0 or coalesce(p_paid_now_paise, 0) > v_after + v_round) then
+  v_total := v_after + v_round;
+  if v_paid > v_total then
     raise exception 'Paid now must be between ₹0 and the bill total.' using errcode = '22023', hint = 'invalid';
   end if;
 
-  begin
-    insert into public.pos_bills (idempotency_key, customer_name, phone, payment_mode, item_count,
-      subtotal_paise, discount_paise, round_off_paise, total_paise, billed_at, created_by, offline)
-    values (p_key, nullif(left(trim(coalesce(p_customer_name, '')), 80), ''), v_phone, p_payment_mode, v_count,
-      v_sub, v_disc, v_round, v_after + v_round, v_when, auth.uid(), v_when < now() - interval '2 minutes')
-    returning id into v_bill;
-  exception when unique_violation then
-    -- Another tab saved the same bill a moment ago. Undo nothing: this whole call rolls back.
-    raise exception 'Bill already saved, refresh' using errcode = '40001';
-  end;
+  -- 4. write: bill, lines (with stock), khata -----------------------------------------
+  insert into public.pos_bills (idempotency_key, customer_name, phone, payment_mode, item_count,
+    subtotal_paise, discount_paise, round_off_paise, total_paise, billed_at, created_by, offline)
+  values (p_key, nullif(left(trim(coalesce(p_customer_name, '')), 80), ''), v_phone, p_payment_mode, v_count,
+    v_sub::integer, v_disc, v_round, v_total, v_when, auth.uid(), v_when < now() - interval '2 minutes')
+  returning id into v_bill;
 
   -- Spread the bill discount over the lines (by value) so GST is on the real amount.
   -- Each line gets its rounded-down share; the few paise left go to the biggest line.
+  k := 0;
   for l in select * from jsonb_array_elements(v_lines) loop
     k := k + 1;
-    v_net := (l ->> 'unit')::integer * (l ->> 'qty')::integer;
-    v_shares[k] := case when v_sub = 0 then 0 else floor(v_disc::numeric * v_net / v_sub)::integer end;
-    if v_big is null or v_net > v_big_val then v_big := k; v_big_val := v_net; end if;
+    v_line := (l ->> 'unit')::bigint * (l ->> 'qty')::integer;
+    v_shares[k] := case when v_sub = 0 then 0 else floor(v_disc::numeric * v_line / v_sub)::integer end;
+    if v_big is null or v_line > v_big_val then v_big := k; v_big_val := v_line; end if;
   end loop;
-  v_left := v_disc - coalesce((select sum(x) from unnest(v_shares) x), 0);
-  if v_big is not null then v_shares[v_big] := v_shares[v_big] + v_left; end if;
+  if v_big is not null then
+    v_shares[v_big] := v_shares[v_big] + (v_disc - coalesce((select sum(x) from unnest(v_shares) x), 0))::integer;
+  end if;
 
   k := 0;
   for l in select * from jsonb_array_elements(v_lines) loop
     k := k + 1;
+    v_qty := (l ->> 'qty')::integer;
+    v_line := (l ->> 'unit')::bigint * v_qty;
     v_share := v_shares[k];
-    v_net := (l ->> 'unit')::integer * (l ->> 'qty')::integer - v_share;
+    v_net := (v_line - v_share)::integer;
     v_taxable := round(v_net * 100.0 / (100 + (l ->> 'gst')::numeric))::integer;
     v_taxable_total := v_taxable_total + v_taxable;
     v_tax_total := v_tax_total + (v_net - v_taxable);
+
+    v_take := null;
+    if l ->> 'variant_id' is not null then
+      -- Row is locked above; read the stock as it is now (earlier lines of this bill included).
+      select stock_qty into v_had from public.product_variants where id = (l ->> 'variant_id')::uuid;
+      v_take := least(v_had, v_qty);
+      if v_had < v_qty then
+        v_short := v_short || jsonb_build_object('variant_id', l ->> 'variant_id', 'name', l ->> 'name', 'had', v_had, 'sold', v_qty);
+      end if;
+      update public.product_variants set stock_qty = stock_qty - v_take where id = (l ->> 'variant_id')::uuid;
+    end if;
+
     insert into public.pos_bill_items (bill_id, variant_id, product_name, variant_label, hsn_code, gst_rate,
-      mrp_paise, list_price_paise, unit_price_paise, qty, line_total_paise, discount_paise, taxable_paise, tax_paise)
+      mrp_paise, list_price_paise, unit_price_paise, qty, line_total_paise, discount_paise, taxable_paise, tax_paise, stock_deducted)
     values (v_bill, (l ->> 'variant_id')::uuid, l ->> 'name', l ->> 'label', l ->> 'hsn', (l ->> 'gst')::numeric,
-      (l ->> 'mrp')::integer, (l ->> 'list')::integer, (l ->> 'unit')::integer, (l ->> 'qty')::integer,
-      (l ->> 'unit')::integer * (l ->> 'qty')::integer, v_share, v_taxable, v_net - v_taxable);
+      (l ->> 'mrp')::integer, (l ->> 'list')::integer, (l ->> 'unit')::integer, v_qty,
+      v_line::integer, v_share, v_taxable, v_net - v_taxable, v_take);
   end loop;
 
   update public.pos_bills set taxable_paise = v_taxable_total, tax_paise = v_tax_total where id = v_bill;
 
   -- Udhaar: put the bill on the customer's khata (minus anything paid now).
   if p_payment_mode = 'credit' then
-    perform private.pos_ledger_for_bill(v_bill, coalesce(p_paid_now_paise, 0), coalesce(p_paid_mode, 'cash'));
+    perform private.pos_ledger_for_bill(v_bill, v_paid, coalesce(p_paid_mode, 'cash'));
   end if;
 
   return jsonb_build_object('ok', true, 'duplicate', false, 'bill', private.pos_bill_json(v_bill), 'short', v_short);
 exception when sqlstate '22023' then
-  -- A refusal after stock was already touched: everything above is rolled back
-  -- (no stock change, no bill, no khata entry) and the reason goes back to the counter.
+  -- Any refusal: everything above is rolled back (no stock change, no bill, no khata entry)
+  -- and the reason goes back to the counter.
   get stacked diagnostics v_err_hint = pg_exception_hint, v_err_msg = message_text;
   return jsonb_build_object('ok', false, 'code', coalesce(nullif(v_err_hint, ''), 'invalid'), 'message', v_err_msg);
 end $$;
 
 -- ---------- Cancel a bill (owner) ---------------------------------------
+-- Puts back exactly what each line took from stock (older bills without the record:
+-- the full quantity, as before). Cancelling again changes nothing and writes no audit row.
 create or replace function public.pos_cancel_bill(p_id uuid, p_reason text)
 returns jsonb language plpgsql security definer set search_path = '' as $$
 declare
@@ -289,12 +360,12 @@ begin
     return jsonb_build_object('ok', false, 'message', 'Bill not found.');
   end if;
   if b.status = 'cancelled' then
-    return jsonb_build_object('ok', true, 'bill', private.pos_bill_json(p_id));
+    return jsonb_build_object('ok', true, 'already', true, 'bill', private.pos_bill_json(p_id));
   end if;
   update public.product_variants v set stock_qty = v.stock_qty + x.qty
-    from (select variant_id, sum(qty)::integer as qty from public.pos_bill_items
+    from (select variant_id, sum(coalesce(stock_deducted, qty))::integer as qty from public.pos_bill_items
           where bill_id = p_id and variant_id is not null group by variant_id) x
-    where v.id = x.variant_id;
+    where v.id = x.variant_id and x.qty > 0;
   update public.pos_bills set status = 'cancelled', cancelled_at = now(), cancelled_by = auth.uid(),
     cancel_reason = nullif(left(trim(coalesce(p_reason, '')), 200), '')
     where id = p_id;

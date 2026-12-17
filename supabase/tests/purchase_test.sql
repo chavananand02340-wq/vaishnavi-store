@@ -44,7 +44,7 @@ select pg_temp.check((select purchase_price_paise = 2000 and mrp_paise = 2600 an
   'purchase updates cost, MRP and selling rate');
 select pg_temp.check((select gstin = '27AAAAA0000A1Z5' from public.parties where name = 'Shree Traders'), 'supplier saved with GSTIN');
 select pg_temp.check(
-  (public.pos_save_stock_doc('f0000000-0000-0000-0000-000000000001', 'purchase', '[]', 'X') ->> 'duplicate')::boolean,
+  (public.pos_save_stock_doc('f0000000-0000-0000-0000-000000000001', 'purchase', '[]', 'Shree Traders') ->> 'duplicate')::boolean,
   'same purchase sent twice is saved once');
 select pg_temp.check((select stock_qty from public.product_variants where sku = '1001') = 34, 'no double stock');
 select pg_temp.check(

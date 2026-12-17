@@ -35,6 +35,33 @@ update public.order_items oi
   left join public.product_variants v on v.id = x.variant_id
  where x.id = oi.id and oi.gst_rate is null;
 
+-- Delivered website order lines with the coupon shared out, for the GST report.
+-- The coupon is capped at the value actually delivered (items marked unavailable are left
+-- out), each line gets its rounded-down share and the few paise left go to the biggest
+-- line, so line values add up exactly and are never negative.
+create or replace function private.online_lines(p_from timestamptz, p_to timestamptz)
+returns table (order_id uuid, rate numeric, hsn text, qty integer, net bigint, from_order boolean)
+language sql stable security definer set search_path = '' as $$
+  with l as (
+    select o.id as order_id, i.id as item_id, coalesce(i.gst_rate, 0) as rate, i.hsn_code as hsn, i.qty,
+           i.line_total_paise::bigint as line, i.gst_from_order as from_order,
+           sum(i.line_total_paise::bigint) over (partition by o.id) as delivered,
+           least(o.discount_paise::bigint, sum(i.line_total_paise::bigint) over (partition by o.id)) as coupon,
+           row_number() over (partition by o.id order by i.line_total_paise desc, i.id) as rank_in_order
+    from public.orders o
+    join public.order_items i on i.order_id = o.id and not i.is_unavailable
+    where o.status = 'delivered' and o.delivered_at >= p_from and o.delivered_at < p_to
+  ), s as (
+    select l.*, case when delivered > 0 then floor(coupon::numeric * line / delivered)::bigint else 0 end as share
+    from l
+  ), f as (
+    select s.*, coupon - sum(share) over (partition by order_id) as leftover from s
+  )
+  select order_id, rate, hsn, qty, line - share - case when rank_in_order = 1 then leftover else 0 end, from_order
+  from f
+$$;
+revoke all on function private.online_lines(timestamptz, timestamptz) from public, anon, authenticated;
+
 create or replace function public.pos_gst_report(p_from date, p_to date)
 returns jsonb language plpgsql stable security definer set search_path = '' as $$
 declare
@@ -88,26 +115,15 @@ begin
             where o.status = 'delivered' and o.delivered_at >= v_from and o.delivered_at < v_to) q),
     'online_by_rate', coalesce((
       select jsonb_agg(jsonb_build_object('rate', rate, 'taxable_paise', taxable, 'tax_paise', net - taxable, 'estimated_lines', est) order by rate)
-      from (select rate, sum(net)::bigint as net, sum(round(net * 100.0 / (100 + rate)))::bigint as taxable,
-                   count(*) filter (where not from_order) as est
-            from (select coalesce(i.gst_rate, 0) as rate, i.gst_from_order as from_order,
-                         i.line_total_paise - case when sum(i.line_total_paise) over (partition by o.id) > 0
-                           then round(o.discount_paise * i.line_total_paise::numeric / sum(i.line_total_paise) over (partition by o.id))
-                           else 0 end as net
-                  from public.orders o
-                  join public.order_items i on i.order_id = o.id and not i.is_unavailable
-                  where o.status = 'delivered' and o.delivered_at >= v_from and o.delivered_at < v_to) l
-            group by rate) r), '[]'::jsonb),
+      from (select l.rate, sum(l.net)::bigint as net, sum(round(l.net * 100.0 / (100 + l.rate)))::bigint as taxable,
+                   count(*) filter (where not l.from_order) as est
+            from private.online_lines(v_from, v_to) l
+            group by l.rate) r), '[]'::jsonb),
     'online_hsn', coalesce((
       select jsonb_agg(jsonb_build_object('hsn', hsn, 'rate', rate, 'qty', qty, 'taxable_paise', taxable, 'tax_paise', net - taxable) order by hsn, rate)
-      from (select coalesce(i.hsn_code, '') as hsn, coalesce(i.gst_rate, 0) as rate, sum(i.qty)::bigint as qty,
-                   sum(i.net)::bigint as net, sum(round(i.net * 100.0 / (100 + coalesce(i.gst_rate, 0))))::bigint as taxable
-            from (select i.*, i.line_total_paise - case when sum(i.line_total_paise) over (partition by o.id) > 0
-                           then round(o.discount_paise * i.line_total_paise::numeric / sum(i.line_total_paise) over (partition by o.id))
-                           else 0 end as net
-                  from public.orders o
-                  join public.order_items i on i.order_id = o.id and not i.is_unavailable
-                  where o.status = 'delivered' and o.delivered_at >= v_from and o.delivered_at < v_to) i
+      from (select coalesce(l.hsn, '') as hsn, l.rate, sum(l.qty)::bigint as qty,
+                   sum(l.net)::bigint as net, sum(round(l.net * 100.0 / (100 + l.rate)))::bigint as taxable
+            from private.online_lines(v_from, v_to) l
             group by 1, 2) h), '[]'::jsonb),
     'purchases', (
       select jsonb_build_object(
@@ -157,7 +173,10 @@ begin
       select jsonb_build_object(
         'sales_paise', coalesce(sum(i.taxable_paise), 0),
         'cost_paise', coalesce(sum(i.cost_paise::bigint * i.qty) filter (where i.cost_paise is not null), 0),
-        'costed_sales_paise', coalesce(sum(i.taxable_paise) filter (where i.cost_paise is not null), 0))
+        'costed_sales_paise', coalesce(sum(i.taxable_paise) filter (where i.cost_paise is not null), 0),
+        -- Lines sold with no purchase rate known at that moment (left out of profit, never guessed).
+        'missing_cost_lines', count(*) filter (where i.cost_paise is null),
+        'missing_cost_sales_paise', coalesce(sum(i.taxable_paise) filter (where i.cost_paise is null), 0))
       from public.pos_bill_items i join public.pos_bills b on b.id = i.bill_id
       where b.status = 'done' and b.billed_at >= v_from and b.billed_at < v_to));
 end $$;

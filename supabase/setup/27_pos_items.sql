@@ -117,12 +117,20 @@ begin
   if not public.is_owner() then
     raise exception 'Only the owner can import items' using errcode = '42501';
   end if;
-  if p_rows is null or jsonb_typeof(p_rows) <> 'array' or jsonb_array_length(p_rows) > 1000 then
+  -- Type first, length after: jsonb_array_length() fails on anything but a list.
+  if p_rows is null or jsonb_typeof(p_rows) is distinct from 'array' then
+    raise exception 'Send the items as a list' using errcode = '22023';
+  end if;
+  if jsonb_array_length(p_rows) not between 1 and 1000 then
     raise exception 'Send 1 to 1000 rows at a time' using errcode = '22023';
   end if;
 
   for r in select * from jsonb_array_elements(p_rows) loop
     i := i + 1;
+    if jsonb_typeof(r) is distinct from 'object' then
+      v_err := v_err || jsonb_build_object('row', i, 'reason', 'Not an item row');
+      continue;
+    end if;
     begin
       v_code := nullif(left(trim(r ->> 'code'), 40), '');
       v_name := left(regexp_replace(trim(coalesce(r ->> 'name', '')), '\s+', ' ', 'g'), 120);

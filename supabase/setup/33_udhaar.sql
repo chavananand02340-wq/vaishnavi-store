@@ -186,59 +186,83 @@ begin
 end $$;
 
 -- ---------- Money received / owner entries ------------------------------
--- Anyone at the counter can record money received. Same key = saved once.
+-- Every entry carries a key made on the phone/computer. One key = one entry:
+--   * the same key sent again (double tap, retry, second tab) returns the saved entry;
+--   * the same key with a different customer, kind, amount or mode is refused (key_reused);
+--   * two sends of one key at the same moment are serialised by a lock on the key.
+
+-- Anyone at the counter can record money received.
 create or replace function public.pos_receive_payment(p_key uuid, p_customer uuid, p_amount_paise integer, p_mode text default 'cash', p_note text default null)
 returns jsonb language plpgsql security definer set search_path = '' as $$
 declare
-  v_id bigint;
+  x public.customer_ledger;
 begin
   if not public.is_team_member() then
     raise exception 'Not allowed' using errcode = '42501';
   end if;
   if p_key is null then
-    return jsonb_build_object('ok', false, 'message', 'Missing payment key. Refresh the page and try again.');
+    return jsonb_build_object('ok', false, 'code', 'invalid', 'message', 'Missing payment key. Refresh the page and try again.');
   end if;
-  select id into v_id from public.customer_ledger where idempotency_key = p_key;
-  if v_id is null then
-    if coalesce(p_amount_paise, 0) <= 0 or p_amount_paise > 100000000 then
-      return jsonb_build_object('ok', false, 'message', 'Write the amount received.');
+  perform pg_advisory_xact_lock(hashtextextended('ledger:' || p_key::text, 0));
+  select * into x from public.customer_ledger where idempotency_key = p_key;
+  if found then
+    if x.customer_id is distinct from p_customer or x.kind <> 'payment'
+       or x.amount_paise is distinct from -p_amount_paise or x.mode is distinct from p_mode then
+      return jsonb_build_object('ok', false, 'code', 'key_reused',
+        'message', 'This payment key was already used for a different entry. Refresh the page and try again.');
     end if;
-    if coalesce(p_mode, '') not in ('cash', 'upi', 'card') then
-      return jsonb_build_object('ok', false, 'message', 'Choose cash, UPI or card.');
-    end if;
-    if not exists (select 1 from public.customers where id = p_customer) then
-      return jsonb_build_object('ok', false, 'message', 'Customer not found.');
-    end if;
-    insert into public.customer_ledger (idempotency_key, customer_id, kind, amount_paise, mode, note, created_by)
-    values (p_key, p_customer, 'payment', -p_amount_paise, p_mode, nullif(left(trim(coalesce(p_note, '')), 200), ''), auth.uid());
+    return jsonb_build_object('ok', true, 'duplicate', true, 'balance_paise', private.customer_balance(p_customer));
   end if;
-  return jsonb_build_object('ok', true, 'balance_paise', private.customer_balance(p_customer));
+  if coalesce(p_amount_paise, 0) <= 0 or p_amount_paise > 100000000 then
+    return jsonb_build_object('ok', false, 'code', 'invalid', 'message', 'Write the amount received (up to ₹10 lakh).');
+  end if;
+  if coalesce(p_mode, '') not in ('cash', 'upi', 'card') then
+    return jsonb_build_object('ok', false, 'code', 'invalid', 'message', 'Choose cash, UPI or card.');
+  end if;
+  if p_customer is null or not exists (select 1 from public.customers where id = p_customer) then
+    return jsonb_build_object('ok', false, 'code', 'invalid', 'message', 'Customer not found.');
+  end if;
+  insert into public.customer_ledger (idempotency_key, customer_id, kind, amount_paise, mode, note, created_by)
+  values (p_key, p_customer, 'payment', -p_amount_paise, p_mode, nullif(left(trim(coalesce(p_note, '')), 200), ''), auth.uid());
+  return jsonb_build_object('ok', true, 'duplicate', false, 'balance_paise', private.customer_balance(p_customer));
 end $$;
 
 -- Owner: opening balance from the old register, or a correction. Amount may be + or −.
 create or replace function public.pos_ledger_entry(p_key uuid, p_customer uuid, p_kind text, p_amount_paise integer, p_note text default null)
 returns jsonb language plpgsql security definer set search_path = '' as $$
+declare
+  x public.customer_ledger;
 begin
   if not public.is_owner() then
     raise exception 'Only the owner can add opening balances or corrections' using errcode = '42501';
   end if;
   if p_key is null then
-    return jsonb_build_object('ok', false, 'message', 'Missing entry key. Refresh the page and try again.');
+    return jsonb_build_object('ok', false, 'code', 'invalid', 'message', 'Missing entry key. Refresh the page and try again.');
   end if;
-  if not exists (select 1 from public.customer_ledger where idempotency_key = p_key) then
-    if coalesce(p_kind, '') not in ('opening', 'adjust') then
-      return jsonb_build_object('ok', false, 'message', 'Choose opening balance or correction.');
+  perform pg_advisory_xact_lock(hashtextextended('ledger:' || p_key::text, 0));
+  select * into x from public.customer_ledger where idempotency_key = p_key;
+  if found then
+    if x.customer_id is distinct from p_customer or x.kind is distinct from p_kind or x.amount_paise is distinct from p_amount_paise then
+      return jsonb_build_object('ok', false, 'code', 'key_reused',
+        'message', 'This entry key was already used for a different entry. Refresh the page and try again.');
     end if;
-    if coalesce(p_amount_paise, 0) = 0 or abs(p_amount_paise) > 100000000 then
-      return jsonb_build_object('ok', false, 'message', 'Write the amount.');
-    end if;
-    if p_kind = 'adjust' and length(trim(coalesce(p_note, ''))) < 3 then
-      return jsonb_build_object('ok', false, 'message', 'Write why you are correcting the balance.');
-    end if;
-    insert into public.customer_ledger (idempotency_key, customer_id, kind, amount_paise, note, created_by)
-    values (p_key, p_customer, p_kind, p_amount_paise, nullif(left(trim(coalesce(p_note, '')), 200), ''), auth.uid());
+    return jsonb_build_object('ok', true, 'duplicate', true, 'balance_paise', private.customer_balance(p_customer));
   end if;
-  return jsonb_build_object('ok', true, 'balance_paise', private.customer_balance(p_customer));
+  if coalesce(p_kind, '') not in ('opening', 'adjust') then
+    return jsonb_build_object('ok', false, 'code', 'invalid', 'message', 'Choose opening balance or correction.');
+  end if;
+  if coalesce(p_amount_paise, 0) = 0 or abs(p_amount_paise::bigint) > 100000000 then
+    return jsonb_build_object('ok', false, 'code', 'invalid', 'message', 'Write the amount (up to ₹10 lakh).');
+  end if;
+  if p_kind = 'adjust' and length(trim(coalesce(p_note, ''))) < 3 then
+    return jsonb_build_object('ok', false, 'code', 'invalid', 'message', 'Write why you are correcting the balance.');
+  end if;
+  if p_customer is null or not exists (select 1 from public.customers where id = p_customer) then
+    return jsonb_build_object('ok', false, 'code', 'invalid', 'message', 'Customer not found.');
+  end if;
+  insert into public.customer_ledger (idempotency_key, customer_id, kind, amount_paise, note, created_by)
+  values (p_key, p_customer, p_kind, p_amount_paise, nullif(left(trim(coalesce(p_note, '')), 200), ''), auth.uid());
+  return jsonb_build_object('ok', true, 'duplicate', false, 'balance_paise', private.customer_balance(p_customer));
 end $$;
 
 -- Owner: cancel a wrong payment / opening / correction (udhaar bills are cancelled from the bill).
@@ -294,15 +318,26 @@ begin
   if exists (select 1 from public.customers where phone = v_phone and id is distinct from p_id) then
     return jsonb_build_object('ok', false, 'message', 'Another customer already has this mobile number.');
   end if;
-  if p_id is null then
-    insert into public.customers (name, phone, address, credit_limit_paise, notes)
-    values (v_name, v_phone, nullif(trim(coalesce(p_address, '')), ''), case when public.is_owner() then p_credit_limit_paise end, nullif(trim(coalesce(p_notes, '')), ''))
-    returning id into v_id;
-  else
-    update public.customers set name = v_name, phone = v_phone, address = nullif(trim(coalesce(p_address, '')), ''),
-      credit_limit_paise = p_credit_limit_paise, notes = nullif(trim(coalesce(p_notes, '')), '')
-    where id = p_id;
+  if p_credit_limit_paise is not null and p_credit_limit_paise < 0 then
+    return jsonb_build_object('ok', false, 'message', 'Udhaar limit can''t be below ₹0.');
   end if;
+  begin
+    if p_id is null then
+      insert into public.customers (name, phone, address, credit_limit_paise, notes)
+      values (v_name, v_phone, nullif(trim(coalesce(p_address, '')), ''), case when public.is_owner() then p_credit_limit_paise end, nullif(trim(coalesce(p_notes, '')), ''))
+      returning id into v_id;
+    else
+      update public.customers set name = v_name, phone = v_phone, address = nullif(trim(coalesce(p_address, '')), ''),
+        credit_limit_paise = p_credit_limit_paise, notes = nullif(trim(coalesce(p_notes, '')), '')
+      where id = p_id;
+      if not found then
+        return jsonb_build_object('ok', false, 'message', 'Customer not found.');
+      end if;
+    end if;
+  exception when unique_violation then
+    -- Someone added the same mobile a moment ago.
+    return jsonb_build_object('ok', false, 'message', 'Another customer already has this mobile number.');
+  end;
   return jsonb_build_object('ok', true, 'id', v_id);
 end $$;
 
