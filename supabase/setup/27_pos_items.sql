@@ -175,8 +175,10 @@ begin
         values (v_pid, v_label, v_price, v_mrp, v_stock, v_code, v_barcode, v_hsn, v_gst, v_buy);
         v_ins := v_ins + 1;
       else
+        -- Items shown on the website keep the name written for customers;
+        -- counter-only items follow the Trade Soft name.
         update public.products set name = v_name
-          where id = v_pid and name is distinct from v_name;
+          where id = v_pid and not is_active and name is distinct from v_name;
         update public.product_variants set
             price_paise = v_price,
             mrp_paise = v_mrp,

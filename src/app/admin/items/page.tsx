@@ -8,7 +8,7 @@ import { Icon } from "@/components/ui/Icon";
 import { useAsync } from "@/hooks/useAsync";
 import { useAction } from "@/hooks/useAction";
 import { formatPaise } from "@/lib/money";
-import { setCountedStock, stockReport, type StockFilter, type StockRow } from "@/services/pos";
+import { setCountedStock, stockReport, unlinkItem, type StockFilter, type StockRow } from "@/services/pos";
 
 const FILTERS: { id: StockFilter; label: string }[] = [
   { id: "all", label: "All" },
@@ -39,6 +39,24 @@ function StockCell({ row, onSaved }: { row: StockRow; onSaved: () => void }) {
         </button>
       )}
     </form>
+  );
+}
+
+/** Removes a wrong Trade Soft code from a website item (the next import adds that code as a new item). */
+function UnlinkButton({ row, onDone }: { row: StockRow; onDone: () => void }) {
+  const { run, busy } = useAction();
+  return (
+    <button
+      type="button"
+      disabled={busy != null}
+      className="ml-1 rounded px-1 text-[12px] font-semibold text-rose-700 underline"
+      onClick={() => {
+        if (!window.confirm(`Remove code ${row.sku} from ${row.name}? Next import will add that Trade Soft item as a new item.`)) return;
+        void run("unlink", () => unlinkItem(row.id), { success: "Code removed", onSuccess: onDone });
+      }}
+    >
+      unlink
+    </button>
   );
 }
 
@@ -142,10 +160,12 @@ export default function ItemsPage() {
                     {r.label !== "1 pc" && <span className="text-muted">{r.label}</span>}
                     <span className="block text-[12.5px] text-muted">
                       {r.category} · GST {Number(r.gst_rate)}% · {r.online ? "On website" : "Counter only"}
+                      {r.sku && <span className="md:hidden"> · {r.sku}</span>}
                     </span>
                   </td>
                   <td className="hidden px-3 py-2 text-[13px] text-muted md:table-cell">
                     {r.sku ?? "—"}
+                    {r.sku && r.online && <UnlinkButton row={r} onDone={reload} />}
                     <br />
                     {r.barcode ?? ""}
                   </td>

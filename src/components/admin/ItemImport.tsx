@@ -1,13 +1,15 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Card, CardTitle, Switch } from "@/components/admin/AdminUI";
 import { Icon } from "@/components/ui/Icon";
 import { useToast } from "@/components/ui/Toast";
 import { errorMessage } from "@/lib/errors";
 import { formatPaise } from "@/lib/money";
 import { buildImportRows, guessMapping, IMPORT_FIELDS, parseCsv, readXlsx, toTable, type ImportField, type Mapping, type Table } from "@/lib/pos-import";
-import { importItems, type ImportResult } from "@/services/pos";
+import { matchItems, type MatchResult } from "@/lib/item-match";
+import { ItemMatch } from "@/components/admin/ItemMatch";
+import { importItems, linkItems, matchCandidates, type ImportResult, type LinkResult } from "@/services/pos";
 
 /**
  * Owner: bring all items in from Trade Soft. Export the item list / stock report
@@ -24,6 +26,11 @@ export function ItemImport({ onDone }: { onDone: () => void }) {
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(0);
   const [result, setResult] = useState<ImportResult | null>(null);
+  // Step 1 before importing: find rows that are items already on the website.
+  const [match, setMatch] = useState<MatchResult | null>(null);
+  const [picked, setPicked] = useState<Set<number>>(new Set());
+  const [checking, setChecking] = useState(false);
+  const [linked, setLinked] = useState<LinkResult | null>(null);
 
   async function open(f: File) {
     setResult(null);
@@ -39,8 +46,34 @@ export function ItemImport({ onDone }: { onDone: () => void }) {
     }
   }
 
-  const built = table ? buildImportRows(table, map) : null;
+  const built = useMemo(() => (table ? buildImportRows(table, map) : null), [table, map]);
   const ready = !!built && map.name != null && (map.price != null || map.mrp != null);
+  const needsMatch = ready && map.code != null && !match;
+
+  // A different file or column choice means the matches are out of date.
+  useEffect(() => {
+    setMatch(null);
+    setPicked(new Set());
+    setLinked(null);
+  }, [table, map]);
+
+  async function check() {
+    if (!built) return;
+    setChecking(true);
+    try {
+      const codes = built.rows.map((r) => r.code).filter((c): c is string => !!c);
+      const { known, items } = await matchCandidates(codes);
+      // Let the "Checking…" state paint before the (CPU-heavy) comparison.
+      await new Promise((r) => setTimeout(r, 30));
+      const m = matchItems(built.rows, items, known);
+      setMatch(m);
+      setPicked(new Set(m.sure.map((p) => p.row)));
+    } catch (e) {
+      toast(errorMessage(e), "error");
+    } finally {
+      setChecking(false);
+    }
+  }
 
   async function go() {
     if (!built || !ready) return;
@@ -48,6 +81,12 @@ export function ItemImport({ onDone }: { onDone: () => void }) {
     setBusy(true);
     setDone(0);
     try {
+      if (match && picked.size) {
+        const pairs = [...match.sure, ...match.maybe]
+          .filter((p) => picked.has(p.row))
+          .map((p) => ({ variant_id: p.item.v, code: p.code, barcode: p.barcode }));
+        setLinked(await linkItems(pairs));
+      }
       const r = await importItems(built.rows, { showOnline, setStock }, setDone);
       setResult(r);
       toast(`Import finished: ${r.added} added, ${r.updated} updated`);
@@ -150,9 +189,21 @@ export function ItemImport({ onDone }: { onDone: () => void }) {
             <Switch checked={showOnline} onChange={setShowOnline} label="Show new items on the website" hint="Off (recommended): new items are only for counter billing until you add photos and switch them on." />
           </div>
 
-          <button type="button" className="btn-brand w-full sm:w-auto" disabled={!ready || busy} onClick={() => void go()}>
-            {busy ? `Importing… ${done.toLocaleString("en-IN")} / ${built.rows.length.toLocaleString("en-IN")}` : `Import ${built.rows.length.toLocaleString("en-IN")} items`}
-          </button>
+          {match && <ItemMatch result={match} picked={picked} setPicked={setPicked} />}
+
+          {needsMatch ? (
+            <button type="button" className="btn-brand w-full sm:w-auto" disabled={checking} onClick={() => void check()}>
+              {checking ? "Checking website items…" : "Next: check items already on the website"}
+            </button>
+          ) : (
+            <button type="button" className="btn-brand w-full sm:w-auto" disabled={!ready || busy} onClick={() => void go()}>
+              {busy
+                ? `Importing… ${done.toLocaleString("en-IN")} / ${built.rows.length.toLocaleString("en-IN")}`
+                : picked.size
+                  ? `Join ${picked.size.toLocaleString("en-IN")} website items and import ${built.rows.length.toLocaleString("en-IN")}`
+                  : `Import ${built.rows.length.toLocaleString("en-IN")} items`}
+            </button>
+          )}
           {busy && (
             <div className="h-2 overflow-hidden rounded-full bg-page">
               <div className="h-full bg-brand-600 transition-all" style={{ width: `${(100 * done) / Math.max(built.rows.length, 1)}%` }} />
@@ -163,9 +214,24 @@ export function ItemImport({ onDone }: { onDone: () => void }) {
 
       {result && (
         <div className="mt-4 rounded-xl bg-emerald-50 p-3 text-emerald-950 ring-1 ring-emerald-200">
+          {linked && (
+            <p className="font-semibold">
+              Joined with website items: {linked.linked + linked.already}
+              {linked.refused > 0 && ` · ${linked.refused} could not be joined (reasons below)`}
+            </p>
+          )}
           <p className="font-bold">
             Done: {result.added} added · {result.updated} updated · {result.unchanged} unchanged · {result.skipped} skipped
           </p>
+          {linked && linked.errors.length > 0 && (
+            <ul className="mt-1 max-h-32 list-disc overflow-auto pl-5 text-[13.5px]">
+              {linked.errors.slice(0, 100).map((e, i) => (
+                <li key={i}>
+                  {e.code}: {e.reason}
+                </li>
+              ))}
+            </ul>
+          )}
           {result.errors.length > 0 && (
             <ul className="mt-1 max-h-40 list-disc overflow-auto pl-5 text-[13.5px]">
               {result.errors.slice(0, 200).map((e, i) => (

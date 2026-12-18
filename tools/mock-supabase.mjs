@@ -338,6 +338,16 @@ const server = http.createServer(async (req, res) => {
       rows: posItems.slice(0, 12).map((it, k) => ({ variant_id: it.id, name: it.n, label: it.l, qty: 40 - k * 3, sales_paise: Math.round((it.p * (40 - k * 3) * 100) / (100 + it.g)), cost_paise: k === 5 ? null : Math.round((it.p * 0.84 * (40 - k * 3) * 100) / (100 + it.g)), costed_sales_paise: k === 5 ? null : Math.round((it.p * (40 - k * 3) * 100) / (100 + it.g)), missing_cost: k === 5 })),
       totals: { sales_paise: 1707246, cost_paise: 1380000, costed_sales_paise: 1650000 },
     });
+    if (fn === "pos_match_candidates") {
+      const codes = new Set(posItems.map((i) => i.c).filter(Boolean));
+      const web = [
+        ["Tata Salt", "1 kg", 2800], ["Tata Salt", "500 g", 1500], ["Amul Butter", "100 g", 6000], ["Fortune Sunflower Oil", "1 L", 16500],
+        ["Maggi 2-Minute Noodles", "70 g", 1400], ["Parle-G Biscuits", "250 g", 2500], ["Surf Excel Easy Wash", "1 kg", 14000], ["Good Day Cashew Cookies", "200 g", 4000],
+      ].map(([n, l, m], k) => ({ v: uuid(`web${k}`), n, l, b: k === 2 ? "8901262150125" : null, m, p: m, on: k !== 7 }));
+      return send(res, 200, { known: (json.p_codes ?? []).filter((c) => codes.has(c)), items: web });
+    }
+    if (fn === "pos_link_items") return send(res, 200, { linked: (json.p_links ?? []).length, already: 0, refused: 0, errors: [] });
+    if (fn === "pos_unlink_item") return send(res, 200, { ok: true, already: false });
     if (fn === "pos_import_items") return send(res, 200, { added: (json.p_rows ?? []).length, updated: 0, unchanged: 0, skipped: 0, errors: [] });
     if (fn === "quote_cart") return send(res, 200, quote(json.p_items ?? [], json.p_pincode, json.p_coupon));
     if (fn === "place_order") return send(res, 200, { ok: true, order_no: 1013, public_token: orders[0].public_token, duplicate: false, total_paise: quote(json.p_items ?? [], null).total_paise });

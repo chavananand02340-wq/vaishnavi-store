@@ -5,6 +5,7 @@ import { AppError, unwrap } from "@/lib/errors";
 import { idbGet, idbSet } from "@/lib/idb";
 import { readJson, write } from "@/lib/browser-storage";
 import { chunk, type ImportRow } from "@/lib/pos-import";
+import type { Candidate } from "@/lib/item-match";
 import { billBreakup, mergeItems, type BillLine, type MoneyMode, type PaymentMode, type PosItem } from "@/lib/pos";
 import type { PrintBill, PrintShop } from "@/lib/receipt";
 import { FALLBACK_STORE_NAME } from "@/config/site";
@@ -353,6 +354,38 @@ export async function importItems(
     onProgress(done);
   }
   return total;
+}
+
+// ---------- Linking website items to Trade Soft codes ----------
+
+/** Codes from the file that already exist, and every item with no code yet. */
+export async function matchCandidates(codes: string[]): Promise<{ known: string[]; items: Candidate[] }> {
+  return unwrap(
+    await supabase().rpc("pos_match_candidates", { p_codes: [...new Set(codes)] }),
+    "Couldn't load the website items. Check internet and try again.",
+  ) as { known: string[]; items: Candidate[] };
+}
+
+export type LinkResult = { linked: number; already: number; refused: number; errors: { row: number; code?: string; reason: string }[] };
+
+/** Gives website items their Trade Soft code, 1,000 at a time. Safe to repeat. */
+export async function linkItems(pairs: { variant_id: string; code: string; barcode: string | null }[]): Promise<LinkResult> {
+  const total: LinkResult = { linked: 0, already: 0, refused: 0, errors: [] };
+  let done = 0;
+  for (const batch of chunk(pairs, 1000)) {
+    const r = unwrap(await supabase().rpc("pos_link_items", { p_links: batch }), "Couldn't link the items. Check internet and try again.") as LinkResult;
+    total.linked += r.linked;
+    total.already += r.already;
+    total.refused += r.refused;
+    total.errors.push(...r.errors.map((e) => ({ ...e, row: e.row + done })));
+    done += batch.length;
+  }
+  return total;
+}
+
+/** Undo a wrong link: the item keeps everything except the Trade Soft code. */
+export async function unlinkItem(variantId: string) {
+  unwrap(await supabase().rpc("pos_unlink_item", { p_variant_id: variantId }), "Couldn't remove the code.");
 }
 
 // ---------- Printing ----------
