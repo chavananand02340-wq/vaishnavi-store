@@ -24,7 +24,7 @@ export function LegalPage({ title, path, children }: { title: string; path: stri
     <>
       <StoreHeader compact />
       <main className="mx-auto w-full max-w-3xl px-4 pb-12 pt-5">
-        <nav aria-label="Policies" className="no-scrollbar -mx-4 mb-5 flex gap-2 overflow-x-auto px-4">
+        <nav aria-label="Policies" className="no-scrollbar -mx-4 mb-5 flex gap-2 overflow-x-auto px-4 md:mx-0 md:flex-wrap md:overflow-visible md:px-0">
           {LEGAL_LINKS.map((l) => (
             <Link
               key={l.href}

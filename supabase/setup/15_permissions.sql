@@ -68,3 +68,6 @@ do $$ begin if to_regprocedure('public.pos_receive_payment(uuid, uuid, integer, 
 do $$ begin if to_regprocedure('public.pos_ledger_entry(uuid, uuid, text, integer, text)') is not null then execute 'grant execute on function public.pos_ledger_entry(uuid, uuid, text, integer, text) to authenticated'; end if; end $$;
 do $$ begin if to_regprocedure('public.pos_cancel_ledger_entry(bigint, text)') is not null then execute 'grant execute on function public.pos_cancel_ledger_entry(bigint, text) to authenticated'; end if; end $$;
 do $$ begin if to_regprocedure('public.pos_save_customer(uuid, text, text, text, integer, text)') is not null then execute 'grant execute on function public.pos_save_customer(uuid, text, text, text, integer, text) to authenticated'; end if; end $$;
+do $$ begin if to_regprocedure('public.pos_match_candidates(jsonb)') is not null then execute 'grant execute on function public.pos_match_candidates(jsonb) to authenticated'; end if; end $$;
+do $$ begin if to_regprocedure('public.pos_link_items(jsonb)') is not null then execute 'grant execute on function public.pos_link_items(jsonb) to authenticated'; end if; end $$;
+do $$ begin if to_regprocedure('public.pos_unlink_item(uuid)') is not null then execute 'grant execute on function public.pos_unlink_item(uuid) to authenticated'; end if; end $$;
