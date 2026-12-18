@@ -113,7 +113,7 @@ export default function ItemsPage() {
       )}
 
       <div className="flex flex-wrap items-center gap-2">
-        <input className="field max-w-md flex-1" placeholder="Search name, item code or barcode" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Search items" />
+        <input className="field min-w-0 flex-1 basis-full sm:max-w-md sm:basis-auto" placeholder="Search name, item code or barcode" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Search items" />
         <button type="button" className="btn-plain" onClick={() => setShowImport((s) => !s)} aria-expanded={showImport}>
           <Icon name="download" className="size-5 shrink-0 rotate-180" /> Import from Excel
         </button>

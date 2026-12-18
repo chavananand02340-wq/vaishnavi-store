@@ -193,6 +193,35 @@ function DeliverChip() {
   );
 }
 
+const TOP_LINKS = [
+  { href: "/categories", label: "Categories", icon: "grid", match: (p: string) => p.startsWith("/categories") || p.startsWith("/c/") },
+  { href: "/orders", label: "My orders", icon: "orders", match: (p: string) => p.startsWith("/orders") || p.startsWith("/order") },
+  { href: "/favourites", label: "Favourites", icon: "heart", match: (p: string) => p.startsWith("/favourites") },
+];
+
+/** Tab and laptop menu (phones use the bottom menu instead). */
+function TopNav() {
+  const path = usePathname();
+  return (
+    <nav aria-label="Main" className="ml-2 hidden items-center gap-1 md:flex">
+      {TOP_LINKS.map((l) => {
+        const on = l.match(path);
+        return (
+          <Link
+            key={l.href}
+            href={l.href}
+            aria-current={on ? "page" : undefined}
+            className={`flex h-10 items-center gap-1.5 rounded-xl px-3 text-[15px] font-bold ${on ? "bg-brand-50 text-brand-700" : "text-ink hover:bg-page"}`}
+          >
+            <Icon name={l.icon} className="size-5" strokeWidth={on ? 2.5 : 2} />
+            {l.label}
+          </Link>
+        );
+      })}
+    </nav>
+  );
+}
+
 export function StoreHeader({ compact = false }: { compact?: boolean }) {
   const { settings: s } = useCart();
   const open = useOpenNow();
@@ -206,6 +235,7 @@ export function StoreHeader({ compact = false }: { compact?: boolean }) {
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src="/brand/logo-compact.png" alt={name} width={403} height={144} className={compact ? "h-9 w-auto" : "h-12 w-auto"} />
           </Link>
+          <TopNav />
           <div className="flex min-w-0 flex-1 justify-end">
             <DeliverChip />
           </div>
