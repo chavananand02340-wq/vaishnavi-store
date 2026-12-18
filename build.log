@@ -1,0 +1,81 @@
+
+> vaishnavi-store@0.1.0 build
+> next build
+
+⚠ No build cache found. Please configure build caching for faster rebuilds. Read more: https://nextjs.org/docs/messages/no-cache
+   ▲ Next.js 15.5.31
+
+   Creating an optimized production build ...
+ ✓ Compiled successfully in 9.8s
+   Skipping linting
+   Checking validity of types ...
+   Collecting page data ...
+   Generating static pages (0/52) ...
+   Generating static pages (13/52) 
+   Generating static pages (26/52) 
+   Generating static pages (39/52) 
+ ✓ Generating static pages (52/52)
+   Finalizing page optimization ...
+   Collecting build traces ...
+
+Route (app)                                 Size  First Load JS  Revalidate  Expire
+┌ ○ /                                    5.85 kB         192 kB         15m      1y
+├ ○ /_not-found                            162 B         103 kB
+├ ○ /about                                 190 B         187 kB         15m      1y
+├ ○ /admin                               8.54 kB         197 kB
+├ ○ /admin/banners                        8.1 kB         190 kB
+├ ○ /admin/categories                    5.15 kB         187 kB
+├ ○ /admin/coupons                       5.42 kB         187 kB
+├ ○ /admin/items                         7.22 kB         203 kB
+├ ○ /admin/order                         7.41 kB         188 kB
+├ ○ /admin/orders                        8.04 kB         184 kB
+├ ○ /admin/pincodes                      4.61 kB         186 kB
+├ ○ /admin/products                      5.74 kB         187 kB
+├ ○ /admin/products/edit                 3.35 kB         191 kB
+├ ○ /admin/products/new                  1.42 kB         189 kB
+├ ○ /admin/purchase                      7.74 kB         204 kB
+├ ○ /admin/reports                       7.04 kB         203 kB
+├ ○ /admin/settings                      7.66 kB         189 kB
+├ ƒ /api/health                            162 B         103 kB
+├ ƒ /api/order-email                       162 B         103 kB
+├ ƒ /api/pincode                           162 B         103 kB
+├ ƒ /api/razorpay/order                    162 B         103 kB
+├ ƒ /api/razorpay/verify                   162 B         103 kB
+├ ƒ /api/razorpay/webhook                  162 B         103 kB
+├ ƒ /api/revalidate                        162 B         103 kB
+├ ● /c/[slug]                            2.33 kB         189 kB         15m      1y
+├   ├ /c/atta-rice-dal                                                  15m      1y
+├   ├ /c/oil-ghee                                                       15m      1y
+├   ├ /c/masala-spices                                                  15m      1y
+├   └ [+5 more paths]
+├ ○ /cart                                5.75 kB         192 kB         15m      1y
+├ ○ /categories                            202 B         187 kB         15m      1y
+├ ○ /checkout                            8.31 kB         189 kB         15m      1y
+├ ○ /contact                               202 B         187 kB         15m      1y
+├ ○ /favourites                          3.33 kB         190 kB         15m      1y
+├ ○ /icon.png                                0 B            0 B
+├ ○ /login                               2.88 kB         175 kB
+├ ○ /manifest.webmanifest                  162 B         103 kB
+├ ○ /order                               19.9 kB         195 kB         15m      1y
+├ ○ /orders                              2.79 kB         189 kB         15m      1y
+├ ● /p/[id]                              4.21 kB         191 kB
+├ ○ /pos                                 14.4 kB         210 kB
+├ ○ /pos/udhaar                          11.2 kB         201 kB
+├ ○ /privacy                               202 B         187 kB         15m      1y
+├ ○ /refund-policy                         202 B         187 kB         15m      1y
+├ ○ /robots.txt                            162 B         103 kB
+├ ○ /search                              3.67 kB         190 kB         15m      1y
+├ ○ /shipping-policy                       202 B         187 kB         15m      1y
+├ ○ /sitemap.xml                           162 B         103 kB          1h      1y
+├ ○ /staff                               1.79 kB         191 kB
+└ ○ /terms                                 190 B         187 kB         15m      1y
++ First Load JS shared by all             103 kB
+  ├ chunks/1255-938ff32cf2158a6c.js      46.6 kB
+  ├ chunks/4bd1b696-f785427dddbba9fb.js  54.2 kB
+  └ other shared chunks (total)          1.93 kB
+
+
+○  (Static)   prerendered as static content
+●  (SSG)      prerendered as static HTML (uses generateStaticParams)
+ƒ  (Dynamic)  server-rendered on demand
+
