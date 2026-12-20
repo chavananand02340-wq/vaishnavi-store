@@ -102,9 +102,23 @@ export function checkProductDetails(d: ProductDetails) {
   if (!d.category_id) throw new AppError("invalid", "Choose a category.");
 }
 
+/** One barcode belongs to one item, or the billing counter can't tell them apart. */
+async function checkBarcodeFree(barcode: string | null | undefined, exceptVariantId?: string) {
+  if (!barcode) return;
+  let q = supabase().from("product_variants").select("id, label, products(name)").eq("barcode", barcode).limit(1);
+  if (exceptVariantId) q = q.neq("id", exceptVariantId);
+  const { data } = await q;
+  const hit = (data ?? [])[0] as { label: string; products: { name: string } | { name: string }[] | null } | undefined;
+  if (hit) {
+    const p = Array.isArray(hit.products) ? hit.products[0] : hit.products;
+    throw new AppError("invalid", `Barcode ${barcode} is already on ${p?.name ?? "another item"} ${hit.label}.`);
+  }
+}
+
 /** New product with its first size. If the size can't be saved, the product is removed again. */
 export async function createProduct(d: ProductDetails, firstSize: VariantRow): Promise<string> {
   checkProductDetails(d);
+  await checkBarcodeFree(firstSize.barcode);
   const sb = supabase();
   const ins = await sb.from("products").insert(d).select("id").single();
   if (ins.error || !ins.data) throw new AppError("network", "Couldn't save the product. Check your internet.", { cause: ins.error });
@@ -146,10 +160,12 @@ export async function deleteProduct(p: Product) {
 // ---------- Sizes (variants) ----------
 
 export async function addVariant(productId: string, row: VariantRow, sortOrder: number) {
+  await checkBarcodeFree(row.barcode);
   unwrap(await supabase().from("product_variants").insert({ ...row, product_id: productId, sort_order: sortOrder }), "Couldn't add size");
 }
 
 export async function updateVariant(productId: string, variantId: string, patch: Partial<VariantRow>) {
+  await checkBarcodeFree(patch.barcode, variantId);
   unwrap(await supabase().from("product_variants").update(patch).eq("id", variantId).eq("product_id", productId), "Couldn't save this size");
 }
 

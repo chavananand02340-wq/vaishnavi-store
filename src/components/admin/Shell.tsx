@@ -8,6 +8,7 @@ import { Icon } from "@/components/ui/Icon";
 import { alarm } from "@/state/alarm";
 import { HUE, type Hue } from "@/components/admin/AdminUI";
 import { useTeam } from "@/state/team";
+import { autoArchive } from "@/services/pos";
 
 type Item = { href: string; label: string; icon: string; hue: Hue; tab?: boolean };
 
@@ -67,6 +68,10 @@ export function Shell({ children }: { children: React.ReactNode }) {
   const current = nav.find((n) => isActive(path, n.href));
 
   useEffect(() => setMore(false), [path]);
+  // Once a day: put away items with no stock and no sale/purchase for a year (quiet, owner only).
+  useEffect(() => {
+    if (isOwner) void autoArchive();
+  }, [isOwner]);
 
   const badge = (href: string) =>
     href === "/staff" && newCount > 0 ? (

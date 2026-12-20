@@ -4,11 +4,13 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { Card, ErrorBox, PageTitle, Spinner } from "@/components/admin/AdminUI";
 import { ItemImport } from "@/components/admin/ItemImport";
+import { CleanupPanel } from "@/components/admin/CleanupPanel";
+import { AddItemDialog } from "@/components/pos/AddItemDialog";
 import { Icon } from "@/components/ui/Icon";
 import { useAsync } from "@/hooks/useAsync";
 import { useAction } from "@/hooks/useAction";
 import { formatPaise } from "@/lib/money";
-import { setCountedStock, stockReport, unlinkItem, type StockFilter, type StockRow } from "@/services/pos";
+import { restoreItem, setCountedStock, stockReport, unlinkItem, type StockFilter, type StockRow } from "@/services/pos";
 
 const FILTERS: { id: StockFilter; label: string }[] = [
   { id: "all", label: "All" },
@@ -16,6 +18,7 @@ const FILTERS: { id: StockFilter; label: string }[] = [
   { id: "out", label: "Out of stock" },
   { id: "online", label: "On website" },
   { id: "offline", label: "Counter only" },
+  { id: "archived", label: "Put away" },
 ];
 const PAGE = 50;
 
@@ -39,6 +42,16 @@ function StockCell({ row, onSaved }: { row: StockRow; onSaved: () => void }) {
         </button>
       )}
     </form>
+  );
+}
+
+/** Brings a put-away item back to billing (and the website, if it was there). */
+function RestoreButton({ row, onDone }: { row: StockRow; onDone: () => void }) {
+  const { run, busy } = useAction();
+  return (
+    <button type="button" disabled={busy != null} className="btn-plain min-h-9 px-3 text-[13.5px]" onClick={() => void run("restore", () => restoreItem(row.id), { success: `${row.name} is back`, onSuccess: onDone })}>
+      {busy ? "…" : "Restore"}
+    </button>
   );
 }
 
@@ -67,6 +80,8 @@ export default function ItemsPage() {
   const [filter, setFilter] = useState<StockFilter>("all");
   const [offset, setOffset] = useState(0);
   const [showImport, setShowImport] = useState(false);
+  const [showClean, setShowClean] = useState(false);
+  const [adding, setAdding] = useState(false);
 
   useEffect(() => {
     const t = setTimeout(() => {
@@ -114,9 +129,17 @@ export default function ItemsPage() {
 
       <div className="flex flex-wrap items-center gap-2">
         <input className="field min-w-0 flex-1 basis-full sm:max-w-md sm:basis-auto" placeholder="Search name, item code or barcode" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Search items" />
-        <button type="button" className="btn-plain" onClick={() => setShowImport((s) => !s)} aria-expanded={showImport}>
-          <Icon name="download" className="size-5 shrink-0 rotate-180" /> Import from Excel
-        </button>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className="btn-brand" onClick={() => setAdding(true)}>
+            <Icon name="plus" /> New item
+          </button>
+          <button type="button" className="btn-plain" onClick={() => setShowImport((s) => !s)} aria-expanded={showImport}>
+            <Icon name="download" className="size-5 shrink-0 rotate-180" /> Import from Excel
+          </button>
+          <button type="button" className="btn-plain" onClick={() => setShowClean((s) => !s)} aria-expanded={showClean}>
+            <Icon name="trash" /> Clean up
+          </button>
+        </div>
       </div>
       <div className="no-scrollbar flex gap-2 overflow-x-auto">
         {FILTERS.map((f) => (
@@ -132,6 +155,8 @@ export default function ItemsPage() {
       </div>
 
       {showImport && <ItemImport onDone={reload} />}
+      {showClean && <CleanupPanel onChanged={reload} />}
+      {adding && <AddItemDialog isOwner onClose={() => setAdding(false)} onAdded={() => (setAdding(false), reload())} />}
 
       {loading && !data ? (
         <Spinner />
@@ -172,15 +197,22 @@ export default function ItemsPage() {
                   <td className="px-3 py-2 text-right font-semibold">{formatPaise(r.price_paise)}</td>
                   <td className="hidden px-3 py-2 text-right text-muted sm:table-cell">{r.mrp_paise ? formatPaise(r.mrp_paise) : "—"}</td>
                   <td className="hidden px-3 py-2 text-right text-muted md:table-cell">{r.purchase_price_paise ? formatPaise(r.purchase_price_paise) : "—"}</td>
-                  <td className={`px-3 py-2 ${r.stock_qty === 0 ? "bg-rose-50" : r.stock_qty <= data.low_at ? "bg-amber-50" : ""}`}>
-                    <StockCell row={r} onSaved={reload} />
-                  </td>
+                  {r.archived_at ? (
+                    <td className="px-3 py-2 text-right">
+                      <span className="mb-1 block text-[12px] text-muted">Put away {new Date(r.archived_at).toLocaleDateString("en-IN")}</span>
+                      <RestoreButton row={r} onDone={reload} />
+                    </td>
+                  ) : (
+                    <td className={`px-3 py-2 ${r.stock_qty === 0 ? "bg-rose-50" : r.stock_qty <= data.low_at ? "bg-amber-50" : ""}`}>
+                      <StockCell row={r} onSaved={reload} />
+                    </td>
+                  )}
                 </tr>
               ))}
               {!data.rows.length && (
                 <tr>
                   <td colSpan={6} className="px-3 py-8 text-center text-muted">
-                    No items. Import them from Trade Soft with “Import from Excel”.
+                    {filter === "archived" ? "No put-away items." : "No items. Add one with “New item”, or import from Trade Soft with “Import from Excel”."}
                   </td>
                 </tr>
               )}

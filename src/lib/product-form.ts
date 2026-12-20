@@ -8,9 +8,9 @@ import type { Product, Variant } from "@/types/catalog";
  */
 
 /** Editable form state for one size (strings, exactly as typed). */
-export type VariantForm = { label: string; price: string; mrp: string; sale: string; saleEnds: string; stock: string; active: boolean };
+export type VariantForm = { label: string; price: string; mrp: string; sale: string; saleEnds: string; stock: string; active: boolean; barcode: string };
 
-export const EMPTY_VARIANT: VariantForm = { label: "", price: "", mrp: "", sale: "", saleEnds: "", stock: "", active: true };
+export const EMPTY_VARIANT: VariantForm = { label: "", price: "", mrp: "", sale: "", saleEnds: "", stock: "", active: true, barcode: "" };
 
 export function variantToForm(v: Variant): VariantForm {
   return {
@@ -21,6 +21,7 @@ export function variantToForm(v: Variant): VariantForm {
     saleEnds: v.sale_ends_at ? istDateKey(v.sale_ends_at) : "",
     stock: String(v.stock_qty),
     active: v.is_active,
+    barcode: v.barcode ?? "",
   };
 }
 
@@ -32,6 +33,7 @@ export type VariantRow = {
   sale_ends_at: string | null;
   stock_qty: number;
   is_active: boolean;
+  barcode: string | null;
 };
 
 /** Validates a size form. Returns the database row or a message the owner can act on. */
@@ -47,6 +49,8 @@ export function parseVariant(f: VariantForm): { row: VariantRow } | { error: str
   if (f.sale.trim() && (sale == null || sale <= 0)) return { error: "Offer price isn't a valid amount." };
   if (sale != null && sale >= price) return { error: "Offer price must be lower than the selling price." };
   if (f.saleEnds && !/^\d{4}-\d{2}-\d{2}$/.test(f.saleEnds)) return { error: "Offer end date isn't valid." };
+  const barcode = (f.barcode ?? "").trim();
+  if (barcode && !/^[A-Za-z0-9-]{3,40}$/.test(barcode)) return { error: "Barcode should be 3 to 40 letters or digits." };
   const stock = f.stock.trim() === "" ? 0 : Number(f.stock);
   if (!Number.isInteger(stock) || stock < 0 || stock > 100000) return { error: "Stock must be a whole number, 0 or more." };
   return {
@@ -58,6 +62,7 @@ export function parseVariant(f: VariantForm): { row: VariantRow } | { error: str
       sale_ends_at: sale != null && f.saleEnds ? `${f.saleEnds}T23:59:59+05:30` : null,
       stock_qty: stock,
       is_active: f.active,
+      barcode: barcode || null,
     },
   };
 }

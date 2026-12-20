@@ -3,7 +3,7 @@
 import { useSearchParams } from "next/navigation";
 import { Suspense } from "react";
 import Link from "next/link";
-import { waLink } from "@/lib/catalog";
+import { InStoreCard } from "@/components/store/InStoreCard";
 import { searchProducts } from "@/services/products";
 import { ErrorState } from "@/components/store/ErrorState";
 import { GridSkeleton } from "@/components/store/Skeleton";
@@ -17,7 +17,6 @@ function Results() {
   const term = (useSearchParams().get("q") ?? "").trim().slice(0, 60);
   const { settings } = useCart();
   const { data, loading, error, reload } = useAsync(async (): Promise<CardProduct[]> => searchProducts(term, 40), [term]);
-  const wa = waLink(settings?.whatsapp_number, `Hello, do you have "${term}"?`);
 
   return (
     <main className="mx-auto w-full max-w-6xl px-4 pb-10 pt-4">
@@ -38,10 +37,10 @@ function Results() {
       {error && term.length >= 2 && <ErrorState title="Search didn't work" message={error} onRetry={reload} />}
       {loading && term.length >= 2 && <GridSkeleton count={6} />}
       {!loading && !error && term.length >= 2 && data?.length === 0 && (
-        <div className="rounded-[var(--radius-card)] bg-white p-4 ring-1 ring-line">
-          <p className="text-[15px]">Nothing found for “{term}”. Try another word, like “rice” or “oil”.</p>
-          {wa && <a href={wa} rel="noopener" className="btn-brand mt-3">Ask the shop on WhatsApp</a>}
-        </div>
+        <>
+          <InStoreCard term={term} settings={settings ?? null} />
+          <p className="mt-3 text-[14px] text-muted">Or try another word, like “rice” or “oil”.</p>
+        </>
       )}
       {data && data.length > 0 && <ProductGrid products={data} />}
     </main>

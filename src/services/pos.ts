@@ -8,7 +8,7 @@ import { chunk, type ImportRow } from "@/lib/pos-import";
 import type { Candidate } from "@/lib/item-match";
 import { billBreakup, mergeItems, type BillLine, type MoneyMode, type PaymentMode, type PosItem } from "@/lib/pos";
 import type { PrintBill, PrintShop } from "@/lib/receipt";
-import { FALLBACK_STORE_NAME } from "@/config/site";
+import { FALLBACK_STORE_NAME, IMAGE_BUCKET } from "@/config/site";
 
 /**
  * Counter billing (POS): catalogue sync, bills (with an offline queue), reports, import.
@@ -309,8 +309,9 @@ export type StockRow = {
   gst_rate: number;
   online: boolean;
   category: string;
+  archived_at?: string | null;
 };
-export type StockFilter = "all" | "low" | "out" | "online" | "offline";
+export type StockFilter = "all" | "low" | "out" | "online" | "offline" | "archived";
 export type StockReport = {
   total: number;
   low_at: number;
@@ -354,6 +355,88 @@ export async function importItems(
     onProgress(done);
   }
   return total;
+}
+
+// ---------- New item from the counter ----------
+
+export type NewItem = {
+  name: string;
+  label: string;
+  code: string;
+  barcode: string;
+  hsn: string;
+  gst: number;
+  mrp: number | null; // paise
+  price: number; // paise
+  purchase: number | null; // paise
+  stock: number;
+  group: string;
+  online: boolean;
+};
+export type AddItemResult = { ok: true; duplicate: boolean; item: PosItem } | { ok: false; code: string; message: string; item?: PosItem | null };
+
+/** Adds an item that isn't in the system yet. The same key twice adds it once. */
+export async function addNewItem(key: string, it: NewItem): Promise<AddItemResult> {
+  const payload = {
+    name: it.name,
+    label: it.label,
+    code: it.code,
+    barcode: it.barcode,
+    hsn: it.hsn,
+    gst: String(it.gst),
+    mrp: it.mrp ? String(it.mrp) : "0",
+    price: String(it.price),
+    purchase: it.purchase ? String(it.purchase) : "0",
+    stock: String(it.stock),
+    group: it.group,
+    online: it.online,
+  };
+  return unwrap(await supabase().rpc("pos_add_item", { p_key: key, p_item: payload }), "Couldn't add the item. Check internet and try again.") as AddItemResult;
+}
+
+// ---------- Put away dead items, free photo space (owner) ----------
+
+export type ArchivePreview = { days: number; count: number; items: { id: string; name: string; label: string; sku: string | null; online: boolean }[] };
+
+export async function archivePreview(days = 365): Promise<ArchivePreview> {
+  return unwrap(await supabase().rpc("pos_archive_preview", { p_days: days }), "Couldn't check old items.") as ArchivePreview;
+}
+
+export async function archiveItems(days = 365): Promise<{ archived: number; off_website: number }> {
+  return unwrap(await supabase().rpc("pos_archive_items", { p_days: days }), "Couldn't put the items away.") as { archived: number; off_website: number };
+}
+
+/** Runs the yearly clean-up at most once a day. Quiet: never bothers the owner if it fails. */
+export async function autoArchive(): Promise<number> {
+  try {
+    const { data } = await supabase().rpc("pos_auto_archive");
+    return (data as { archived?: number } | null)?.archived ?? 0;
+  } catch {
+    return 0;
+  }
+}
+
+export async function restoreItem(variantId: string) {
+  unwrap(await supabase().rpc("pos_restore_item", { p_variant_id: variantId }), "Couldn't bring the item back.");
+}
+
+export type PhotoCleanup = { days: number; photos: number; products: number; bytes: number; items: { id: string; path: string; product: string; product_id: string }[] };
+
+export async function photoCleanupList(days = 365): Promise<PhotoCleanup> {
+  return unwrap(await supabase().rpc("pos_photo_cleanup_list", { p_days: days }), "Couldn't check photos.") as PhotoCleanup;
+}
+
+/** Deletes the files first, then forgets them, 200 at a time. Returns how many were removed. */
+export async function removeIdlePhotos(list: PhotoCleanup["items"], days = 365, onProgress?: (n: number) => void): Promise<number> {
+  let removed = 0;
+  for (const batch of chunk(list, 200)) {
+    const { error } = await supabase().storage.from(IMAGE_BUCKET).remove(batch.map((p) => p.path));
+    if (error) throw new AppError("upstream", `Couldn't delete photos: ${error.message}`, { cause: error });
+    const r = unwrap(await supabase().rpc("pos_photo_cleanup_done", { p_ids: batch.map((p) => p.id), p_days: days }), "Photos deleted, but the list couldn't be updated. Run it again.") as { removed: number };
+    removed += r.removed;
+    onProgress?.(removed);
+  }
+  return removed;
 }
 
 // ---------- Linking website items to Trade Soft codes ----------

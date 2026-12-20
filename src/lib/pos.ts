@@ -19,6 +19,7 @@ export type PosItem = {
   h: string | null; // HSN
   g: number; // GST %
   w: boolean; // shown on the website
+  a?: boolean; // put away (no stock, no movement for a year): not offered at the counter
   t: string; // last changed (for sync)
 };
 
@@ -136,7 +137,8 @@ const norm = (s: string) => s.toLowerCase().normalize("NFKD").replace(/[^\p{L}\p
 
 export type SearchIndex = { items: PosItem[]; text: string[]; byCode: Map<string, PosItem[]> };
 
-export function buildIndex(items: PosItem[]): SearchIndex {
+export function buildIndex(all: PosItem[]): SearchIndex {
+  const items = all.filter((it) => !it.a);
   const byCode = new Map<string, PosItem[]>();
   const put = (k: string | null, it: PosItem) => {
     if (!k) return;

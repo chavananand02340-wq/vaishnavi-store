@@ -10,6 +10,8 @@ type Props = {
   onPick: (item: PosItem, qty: number) => void;
   onNotFound: (code: string) => void;
   onLoose: (name: string) => void;
+  /** Not in the system: open the New item form with this name. */
+  onNew?: (name: string) => void;
   /** Keys the search box doesn't use (F-keys, +/-) go to the screen. */
   onKey?: (e: React.KeyboardEvent<HTMLInputElement>) => boolean;
   lowAt?: number;
@@ -28,7 +30,7 @@ const looksLikeCode = (s: string) => /^[0-9A-Za-z-]{6,}$/.test(s) && /\d{4,}/.te
  * presses Enter: an exact barcode/item-code match is added at once. Typing a name
  * shows matches; arrows + Enter pick one.
  */
-export const ItemSearch = forwardRef<HTMLInputElement, Props>(function ItemSearch({ index, onPick, onNotFound, onLoose, onKey, lowAt = 5 }, ref) {
+export const ItemSearch = forwardRef<HTMLInputElement, Props>(function ItemSearch({ index, onPick, onNotFound, onLoose, onNew, onKey, lowAt = 5 }, ref) {
   const [q, setQ] = useState("");
   const [hi, setHi] = useState(0);
   const { qty, text } = splitQty(q);
@@ -121,12 +123,19 @@ export const ItemSearch = forwardRef<HTMLInputElement, Props>(function ItemSearc
           ))}
           {!results.length && (
             <li className="px-3 py-3 text-[15px] text-muted">
-              No item matches “{text.trim()}”.{" "}
-              {!looksLikeCode(text.trim()) && (
-                <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => (onLoose(text.trim()), setQ(""))} className="font-bold text-brand-700 underline">
-                  Add as loose item
-                </button>
-              )}
+              <span className="block">No item matches “{text.trim()}”.</span>
+              <span className="mt-2 flex flex-wrap gap-2">
+                {onNew && (
+                  <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => (onNew(looksLikeCode(text.trim()) ? "" : text.trim()), setQ(""))} className="btn-brand min-h-10 px-3 text-[14.5px]">
+                    <Icon name="plus" /> Add as new item
+                  </button>
+                )}
+                {!looksLikeCode(text.trim()) && (
+                  <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => (onLoose(text.trim()), setQ(""))} className="btn-plain min-h-10 px-3 text-[14.5px]">
+                    Bill as loose item
+                  </button>
+                )}
+              </span>
             </li>
           )}
           {qty > 1 && results.length > 0 && <li className="px-3 py-1.5 text-[13px] font-semibold text-brand-800">Adds {qty} pcs</li>}
