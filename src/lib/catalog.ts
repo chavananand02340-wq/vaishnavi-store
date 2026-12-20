@@ -14,7 +14,10 @@ export const CATEGORY_SELECT = "id, name, slug, sort_order, is_active, image_pat
 /** Public URL of a photo in Supabase Storage. */
 export function imageUrl(path: string | null | undefined): string | null {
   if (!path || !publicEnv.supabaseUrl) return null;
-  return `${publicEnv.supabaseUrl}/storage/v1/object/public/${IMAGE_BUCKET}/${path.split("/").map(encodeURIComponent).join("/")}`;
+  const safe = path.split("/").map(encodeURIComponent).join("/");
+  // Through the shop's own address: Cloudflare keeps a copy (see app/img/[...path]/route.ts).
+  if (publicEnv.imageProxy) return `/img/${safe}`;
+  return `${publicEnv.supabaseUrl}/storage/v1/object/public/${IMAGE_BUCKET}/${safe}`;
 }
 
 export function mainImage(p: Pick<Product, "product_images">): string | null {

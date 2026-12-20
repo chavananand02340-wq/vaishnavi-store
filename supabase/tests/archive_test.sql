@@ -122,7 +122,9 @@ select pg_temp.check((select (public.pos_auto_archive() ->> 'ran')::boolean = fa
 
 -- Restore -------------------------------------------------------------------------
 select pg_temp.check((select (public.pos_restore_item('b0000000-0000-0000-0000-000000000001') ->> 'ok')::boolean), 'restore');
+reset role;
 select pg_temp.check((select archived_at is null and not archived_online from public.product_variants where id = 'b0000000-0000-0000-0000-000000000001'), 'restored item in use');
+set role authenticated;
 select pg_temp.check((select is_active from public.products where id = 'a0000000-0000-0000-0000-000000000001'), 'restored product back on website');
 select pg_temp.check((select (public.pos_restore_item('b0000000-0000-0000-0000-000000000001') ->> 'already')::boolean), 'restore again is a no-op');
 select pg_temp.check((select not is_active from public.products where id = 'a0000000-0000-0000-0000-000000000008'), 'counter-only item stays off website after restore');

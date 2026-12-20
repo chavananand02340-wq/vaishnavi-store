@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { Card, ErrorBox, PageTitle, Spinner } from "@/components/admin/AdminUI";
 import { ItemImport } from "@/components/admin/ItemImport";
+import { refreshStorefront } from "@/services/admin/auth";
 import { CleanupPanel } from "@/components/admin/CleanupPanel";
 import { AddItemDialog } from "@/components/pos/AddItemDialog";
 import { Icon } from "@/components/ui/Icon";
@@ -49,7 +50,7 @@ function StockCell({ row, onSaved }: { row: StockRow; onSaved: () => void }) {
 function RestoreButton({ row, onDone }: { row: StockRow; onDone: () => void }) {
   const { run, busy } = useAction();
   return (
-    <button type="button" disabled={busy != null} className="btn-plain min-h-9 px-3 text-[13.5px]" onClick={() => void run("restore", () => restoreItem(row.id), { success: `${row.name} is back`, onSuccess: onDone })}>
+    <button type="button" disabled={busy != null} className="btn-plain min-h-9 px-3 text-[13.5px]" onClick={() => void run("restore", () => restoreItem(row.id), { success: `${row.name} is back`, refreshStore: true, onSuccess: onDone })}>
       {busy ? "…" : "Restore"}
     </button>
   );
@@ -65,7 +66,7 @@ function UnlinkButton({ row, onDone }: { row: StockRow; onDone: () => void }) {
       className="ml-1 rounded px-1 text-[12px] font-semibold text-rose-700 underline"
       onClick={() => {
         if (!window.confirm(`Remove code ${row.sku} from ${row.name}? Next import will add that Trade Soft item as a new item.`)) return;
-        void run("unlink", () => unlinkItem(row.id), { success: "Code removed", onSuccess: onDone });
+        void run("unlink", () => unlinkItem(row.id), { success: "Code removed", refreshStore: true, onSuccess: onDone });
       }}
     >
       unlink
@@ -156,7 +157,7 @@ export default function ItemsPage() {
 
       {showImport && <ItemImport onDone={reload} />}
       {showClean && <CleanupPanel onChanged={reload} />}
-      {adding && <AddItemDialog isOwner onClose={() => setAdding(false)} onAdded={() => (setAdding(false), reload())} />}
+      {adding && <AddItemDialog isOwner onClose={() => setAdding(false)} onAdded={() => (setAdding(false), reload(), void refreshStorefront())} />}
 
       {loading && !data ? (
         <Spinner />

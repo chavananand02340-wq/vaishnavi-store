@@ -1,5 +1,6 @@
 "use client";
 
+import { useLiveCard } from "@/hooks/useLiveCard";
 import Link from "next/link";
 import { useState } from "react";
 import { formatPaise } from "@/lib/money";
@@ -10,7 +11,8 @@ import { useCart } from "@/state/cart";
 import { FreeDeliveryMeter } from "@/components/store/CartBar";
 import { type CardProduct } from "@/types/catalog";
 
-export function ProductDetail({ product, images, description }: { product: CardProduct; images: string[]; description: string | null }) {
+export function ProductDetail({ product: cached, images, description }: { product: CardProduct; images: string[]; description: string | null }) {
+  const product = useLiveCard(cached);
   const { settings, count, subtotal } = useCart();
   const first = product.variants.find((v) => v.stock > 0) ?? product.variants[0];
   const [variantId, setVariantId] = useState(first.id);

@@ -1,5 +1,6 @@
 "use client";
 
+import { useLiveCard } from "@/hooks/useLiveCard";
 import Link from "next/link";
 import { useState } from "react";
 import { formatPaise } from "@/lib/money";
@@ -99,7 +100,8 @@ export function HeartButton({ productId, name, className = "" }: { productId: st
   );
 }
 
-export function ProductCard({ product, width }: { product: CardProduct; width?: string }) {
+export function ProductCard({ product: cached, width }: { product: CardProduct; width?: string }) {
+  const product = useLiveCard(cached);
   const first = product.variants.find((v) => v.stock > 0) ?? product.variants[0];
   const [variantId, setVariantId] = useState(first.id);
   const v = product.variants.find((x) => x.id === variantId) ?? first;

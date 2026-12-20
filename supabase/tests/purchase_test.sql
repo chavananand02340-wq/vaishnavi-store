@@ -40,8 +40,10 @@ select pg_temp.check(
      'Shree Traders', '27aaaaa0000a1z5', 'ST/551', current_date) r),
   'purchase saved: GST added on top of rates without GST');
 select pg_temp.check((select stock_qty from public.product_variants where sku = '1001') = 34, 'purchase adds stock');
+reset role;
 select pg_temp.check((select purchase_price_paise = 2000 and mrp_paise = 2600 and price_paise = 2500 from public.product_variants where sku = '1001'),
   'purchase updates cost, MRP and selling rate');
+set role authenticated;
 select pg_temp.check((select gstin = '27AAAAA0000A1Z5' from public.parties where name = 'Shree Traders'), 'supplier saved with GSTIN');
 select pg_temp.check(
   (public.pos_save_stock_doc('f0000000-0000-0000-0000-000000000001', 'purchase', '[]', 'Shree Traders') ->> 'duplicate')::boolean,

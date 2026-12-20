@@ -4,7 +4,7 @@ import { ok, route } from "@/server/http";
 
 /**
  * POST /api/revalidate (owner only). Called by the panel after catalogue or settings
- * changes so the cached store pages refresh now instead of within 15 minutes.
+ * changes so the cached store pages refresh now instead of within 6 hours.
  */
 export const POST = route("revalidate", async (req) => {
   await requireOwner(req);

@@ -5,9 +5,10 @@ import { BottomNav } from "@/components/store/BottomNav";
 import { StoreFooter } from "@/components/store/StoreFooter";
 import { ToastProvider } from "@/components/ui/Toast";
 
-// Store pages are cached and refreshed at most every 15 minutes,
-// and immediately when the owner changes products or settings.
-export const revalidate = 900;
+// Pages are kept for 6 hours (Cloudflare's free page cache allows only 1,000 saves a day).
+// Owner changes refresh them at once (/api/revalidate); stock and price on cards are
+// fetched live in the browser (hooks/useLiveCard), so a kept page never sells wrong.
+export const revalidate = 21600;
 
 export default async function StoreLayout({ children }: { children: React.ReactNode }) {
   const settings = await getSettings();
