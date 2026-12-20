@@ -35,6 +35,8 @@ export function fail(e: AppError, extra: Record<string, unknown> = {}): Response
 
 /** Request body as JSON object; `{}` if the body is empty or not JSON. */
 export async function readJson<T extends Record<string, unknown>>(req: Request): Promise<Partial<T>> {
+  // Every API here takes a few small fields; refuse big bodies before reading them.
+  if (Number(req.headers.get("content-length") ?? 0) > 32_768) return {};
   const body = await req.json().catch(() => null);
   return body && typeof body === "object" && !Array.isArray(body) ? (body as Partial<T>) : {};
 }

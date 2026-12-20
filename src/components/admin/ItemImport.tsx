@@ -9,6 +9,7 @@ import { formatPaise } from "@/lib/money";
 import { buildImportRows, guessMapping, IMPORT_FIELDS, parseCsv, readXlsx, toTable, type ImportField, type Mapping, type Table } from "@/lib/pos-import";
 import { matchItems, type MatchResult } from "@/lib/item-match";
 import { ItemMatch } from "@/components/admin/ItemMatch";
+import { refreshStorefront } from "@/services/admin/auth";
 import { importItems, linkItems, matchCandidates, type ImportResult, type LinkResult } from "@/services/pos";
 
 /**
@@ -89,6 +90,7 @@ export function ItemImport({ onDone }: { onDone: () => void }) {
       }
       const r = await importItems(built.rows, { showOnline, setStock }, setDone);
       setResult(r);
+      void refreshStorefront(); // website prices and names change with the import
       toast(`Import finished: ${r.added} added, ${r.updated} updated`);
       onDone();
     } catch (e) {

@@ -70,7 +70,7 @@ export async function refreshStorefront(): Promise<void> {
     if (!headers.Authorization) return;
     void fetch("/api/revalidate", { method: "POST", headers, keepalive: true }).catch(() => {});
   } catch {
-    /* the store refreshes on its own within 15 minutes */
+    /* the store refreshes on its own within 6 hours */
   }
 }
 

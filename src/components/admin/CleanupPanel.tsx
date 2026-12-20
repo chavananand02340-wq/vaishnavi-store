@@ -58,6 +58,7 @@ export function CleanupPanel({ onChanged }: { onChanged: () => void }) {
               onClick={() =>
                 void run("archive", () => archiveItems(365), {
                   success: "Items put away",
+                  refreshStore: true,
                   onSuccess: () => (items.reload(), photos.reload(), onChanged()),
                 })
               }
@@ -107,6 +108,7 @@ export function CleanupPanel({ onChanged }: { onChanged: () => void }) {
                 setDone(0);
                 void run("photos", () => removeIdlePhotos(d.items, 365, setDone), {
                   success: "Photos deleted",
+                  refreshStore: true,
                   onSuccess: () => (photos.reload(), onChanged()),
                 });
               }}
