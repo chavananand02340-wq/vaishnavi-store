@@ -10,6 +10,8 @@ export type Variant = {
   stock_qty: number;
   is_active: boolean;
   sort_order: number;
+  barcode?: string | null;
+  archived_at?: string | null;
 };
 
 export type ProductImage = { id?: string; storage_path: string; sort_order: number };

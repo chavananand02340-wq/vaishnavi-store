@@ -94,3 +94,11 @@ Today / This month / Last month / This FY ya apni dates chuno.
 - Functions: `pos_catalog` (paged sync), `pos_create_bill` (idempotent, rows lock karta hai, GST-inclusive maths, rupee round-off), `pos_cancel_bill`, `pos_day_summary`, `pos_import_items`, `pos_stock_report`, `pos_set_stock`.
 - Bill ki maths `src/lib/pos.ts` (`billBreakup`) me bhi same hai, taaki offline print server ke bill se match kare. Dono taraf tests hain: `src/lib/pos.test.ts`, `supabase/tests/pos_test.sql`.
 - Item list browser ke IndexedDB me cache hoti hai (`src/lib/idb.ts`). Har minute sirf badle hue items aate hain, aur har 12 ghante me poori list.
+
+## Put-away items, photo clean-up, new items (parts 35–36)
+
+- **Put away (archive):** an item with no stock and no counter sale, website order or purchase for 365 days is put away once a day (when the owner opens the admin). It disappears from billing search, Items & stock ("Put away" filter shows it) and the website; a product whose every size is put away leaves the website. Nothing is deleted: bills and GST registers still point at it. **Restore** brings it back; new stock (purchase, challan in, Trade Soft import with stock) brings it back by itself. Never less than 90 days.
+- **Photo clean-up:** Items & stock → Clean up lists photos of products that sold nothing for a year, with the space they use. Deleting removes the files from Supabase Storage first, then the rows. Cannot be undone.
+- **New item:** billing screen (button, F1, "Add as new item" in search, or scanning an unknown barcode) and Items & stock. Staff can add (counter-only); the owner can also set purchase rate and show it on the website. Same request twice adds once (`added_key`). A code or barcode already in use is refused with the item's name.
+- **Barcode on the website product form:** each size has a barcode box (scanner, or camera on Android Chrome). One barcode belongs to one item.
+- **Search with no results** on the website shows "may be in our shop" with Call and WhatsApp buttons (numbers from Shop settings).

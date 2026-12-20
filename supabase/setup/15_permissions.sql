@@ -71,3 +71,10 @@ do $$ begin if to_regprocedure('public.pos_save_customer(uuid, text, text, text,
 do $$ begin if to_regprocedure('public.pos_match_candidates(jsonb)') is not null then execute 'grant execute on function public.pos_match_candidates(jsonb) to authenticated'; end if; end $$;
 do $$ begin if to_regprocedure('public.pos_link_items(jsonb)') is not null then execute 'grant execute on function public.pos_link_items(jsonb) to authenticated'; end if; end $$;
 do $$ begin if to_regprocedure('public.pos_unlink_item(uuid)') is not null then execute 'grant execute on function public.pos_unlink_item(uuid) to authenticated'; end if; end $$;
+do $$ begin if to_regprocedure('public.pos_archive_preview(integer)') is not null then execute 'grant execute on function public.pos_archive_preview(integer) to authenticated'; end if; end $$;
+do $$ begin if to_regprocedure('public.pos_archive_items(integer)') is not null then execute 'grant execute on function public.pos_archive_items(integer) to authenticated'; end if; end $$;
+do $$ begin if to_regprocedure('public.pos_auto_archive()') is not null then execute 'grant execute on function public.pos_auto_archive() to authenticated'; end if; end $$;
+do $$ begin if to_regprocedure('public.pos_restore_item(uuid)') is not null then execute 'grant execute on function public.pos_restore_item(uuid) to authenticated'; end if; end $$;
+do $$ begin if to_regprocedure('public.pos_photo_cleanup_list(integer)') is not null then execute 'grant execute on function public.pos_photo_cleanup_list(integer) to authenticated'; end if; end $$;
+do $$ begin if to_regprocedure('public.pos_photo_cleanup_done(uuid[], integer)') is not null then execute 'grant execute on function public.pos_photo_cleanup_done(uuid[], integer) to authenticated'; end if; end $$;
+do $$ begin if to_regprocedure('public.pos_add_item(uuid, jsonb)') is not null then execute 'grant execute on function public.pos_add_item(uuid, jsonb) to authenticated'; end if; end $$;

@@ -1,6 +1,7 @@
 "use client";
 
 import type { VariantForm } from "@/lib/product-form";
+import { BarcodeInput } from "@/components/ui/BarcodeInput";
 
 /** Size / price / stock inputs. Controlled: parent keeps the state. */
 export function VariantEditor({ v, onChange, idp }: { v: VariantForm; onChange: (v: VariantForm) => void; idp: string }) {
@@ -23,6 +24,11 @@ export function VariantEditor({ v, onChange, idp }: { v: VariantForm; onChange: 
       <div>
         <label className="label" htmlFor={id("mrp")}>MRP ₹ (optional)</label>
         <input id={id("mrp")} className="field" inputMode="decimal" value={v.mrp} onChange={set("mrp")} placeholder="60" />
+      </div>
+      <div className="col-span-2">
+        <label className="label" htmlFor={id("barcode")}>Barcode (optional)</label>
+        <BarcodeInput id={id("barcode")} value={v.barcode ?? ""} onChange={(barcode) => onChange({ ...v, barcode })} />
+        <p className="hint">Scan the packet with the barcode scanner (or the camera button), so the billing counter finds it in one beep.</p>
       </div>
       <details className="col-span-2 rounded-xl bg-page px-3 py-2" open={Boolean(v.sale)}>
         <summary className="cursor-pointer text-[14px] font-bold text-kumkum-600">Offer price (optional)</summary>

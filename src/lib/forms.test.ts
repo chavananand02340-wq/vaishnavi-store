@@ -7,7 +7,11 @@ import { AppError } from "@/lib/errors";
 describe("size form", () => {
   const ok = { ...EMPTY_VARIANT, label: "1 kg", price: "100", mrp: "120", stock: "4" };
   it("builds the database row in paise", () => {
-    expect(parseVariant(ok)).toEqual({ row: { label: "1 kg", price_paise: 10000, mrp_paise: 12000, sale_price_paise: null, sale_ends_at: null, stock_qty: 4, is_active: true } });
+    expect(parseVariant(ok)).toEqual({ row: { label: "1 kg", price_paise: 10000, mrp_paise: 12000, sale_price_paise: null, sale_ends_at: null, stock_qty: 4, is_active: true, barcode: null } });
+  });
+  it("keeps a scanned barcode and refuses a bad one", () => {
+    expect(parseVariant({ ...ok, barcode: "8901262150125" })).toMatchObject({ row: { barcode: "8901262150125" } });
+    expect(parseVariant({ ...ok, barcode: "12" })).toEqual({ error: "Barcode should be 3 to 40 letters or digits." });
   });
   it.each([
     [{ label: "" }, "pack size"],
@@ -15,6 +19,7 @@ describe("size form", () => {
     [{ mrp: "90" }, "MRP can't be lower"],
     [{ sale: "150" }, "Offer price must be lower"],
     [{ stock: "-1" }, "Stock"],
+    [{ barcode: "89 01" }, "Barcode"],
   ])("rejects %j", (patch, message) => {
     const r = parseVariant({ ...ok, ...patch });
     expect("error" in r && r.error).toContain(message);

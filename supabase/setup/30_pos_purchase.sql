@@ -279,6 +279,7 @@ begin
     values (v_doc, v.id, v_name, v.label, v.hsn_code, v_gst, v_qty, v_rate, v_taxable, v_tax);
 
     if v_in then
+      perform private.pos_unarchive(v.id);  -- new stock for a put-away item brings it back
       update public.product_variants set
         stock_qty = stock_qty + v_qty,
         purchase_price_paise = case when p_kind = 'purchase' and v_rate > 0 then v_rate else purchase_price_paise end,

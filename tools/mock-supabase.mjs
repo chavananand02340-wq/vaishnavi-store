@@ -272,7 +272,8 @@ const server = http.createServer(async (req, res) => {
       const q = String(json.p_query ?? "").toLowerCase();
       const rows = posItems.filter((i) => !q || i.n.toLowerCase().includes(q) || i.b === q || i.c === q)
         .filter((i) => json.p_filter === "low" ? i.s > 0 && i.s <= 5 : json.p_filter === "out" ? i.s === 0 : true)
-        .map((i) => ({ id: i.id, product_id: i.pid, name: i.n, label: i.l, sku: i.c, barcode: i.b, stock_qty: i.s, price_paise: i.p, mrp_paise: i.m, purchase_price_paise: Math.round(i.p * 0.85), gst_rate: i.g, online: i.w, category: "Grocery" }));
+        .map((i) => ({ id: i.id, product_id: i.pid, name: i.n, label: i.l, sku: i.c, barcode: i.b, stock_qty: i.s, price_paise: i.p, mrp_paise: i.m, purchase_price_paise: Math.round(i.p * 0.85), gst_rate: i.g, online: i.w, category: "Grocery", archived_at: json.p_filter === "archived" ? iso(24 * 30) : null }))
+        .filter((_, k) => json.p_filter !== "archived" || k < 3);
       return send(res, 200, { total: rows.length, low_at: 5, summary: { units: rows.reduce((n, r) => n + r.stock_qty, 0), value_at_cost_paise: rows.reduce((n, r) => n + r.stock_qty * r.purchase_price_paise, 0), value_at_sale_paise: rows.reduce((n, r) => n + r.stock_qty * r.price_paise, 0) }, rows: rows.slice(json.p_offset ?? 0, (json.p_offset ?? 0) + (json.p_limit ?? 50)) });
     }
     if (fn === "pos_list_bills") return send(res, 200, posBills);
@@ -338,6 +339,22 @@ const server = http.createServer(async (req, res) => {
       rows: posItems.slice(0, 12).map((it, k) => ({ variant_id: it.id, name: it.n, label: it.l, qty: 40 - k * 3, sales_paise: Math.round((it.p * (40 - k * 3) * 100) / (100 + it.g)), cost_paise: k === 5 ? null : Math.round((it.p * 0.84 * (40 - k * 3) * 100) / (100 + it.g)), costed_sales_paise: k === 5 ? null : Math.round((it.p * (40 - k * 3) * 100) / (100 + it.g)), missing_cost: k === 5 })),
       totals: { sales_paise: 1707246, cost_paise: 1380000, costed_sales_paise: 1650000 },
     });
+    if (fn === "pos_add_item") {
+      const it = json.p_item ?? {};
+      if (it.barcode && posItems.some((x) => x.b === it.barcode)) {
+        const x = posItems.find((y) => y.b === it.barcode);
+        return send(res, 200, { ok: false, code: "exists", message: `Already in the system: ${x.n} ${x.l}`, item: x });
+      }
+      const item = { id: uuid(`new${it.name}`), pid: uuid(`newp${it.name}`), n: it.name, nl: null, l: it.label || "1 pc", b: it.barcode || null, c: it.code || null, p: Number(it.price), m: Number(it.mrp) || null, s: Number(it.stock) || 0, h: it.hsn || null, g: Number(it.gst) || 0, w: !!it.online, t: new Date().toISOString() };
+      posItems.push(item);
+      return send(res, 200, { ok: true, duplicate: false, item });
+    }
+    if (fn === "pos_auto_archive") return send(res, 200, { ran: false });
+    if (fn === "pos_archive_preview") return send(res, 200, { days: 365, count: 37, items: [{ id: uuid("ar1"), name: "Old Hair Oil", label: "100 ml", sku: "T88", online: false }, { id: uuid("ar2"), name: "Festival Rangoli Colour", label: "1 pc", sku: "T91", online: true }] });
+    if (fn === "pos_archive_items") return send(res, 200, { archived: 37, off_website: 4 });
+    if (fn === "pos_restore_item") return send(res, 200, { ok: true, already: false });
+    if (fn === "pos_photo_cleanup_list") return send(res, 200, { days: 365, photos: 52, products: 41, bytes: 4823000, items: Array.from({ length: 52 }, (_, k) => ({ id: uuid(`ph${k}`), path: `products/p${k}.webp`, product: `Slow Seller ${Math.floor(k / 1.3)}`, product_id: uuid(`pp${Math.floor(k / 1.3)}`) })) });
+    if (fn === "pos_photo_cleanup_done") return send(res, 200, { removed: (json.p_ids ?? []).length });
     if (fn === "pos_match_candidates") {
       const codes = new Set(posItems.map((i) => i.c).filter(Boolean));
       const web = [
@@ -392,6 +409,12 @@ const server = http.createServer(async (req, res) => {
       default: rows = [];
     }
     rows = filterRows(rows, [...url.searchParams.entries()].filter(([k]) => !(table === "products" && k === "is_active")));
+    // Store search: or=(name.ilike.%term%,...)
+    const orq = url.searchParams.get("or");
+    if (table === "products" && orq) {
+      const m = /ilike\.%([^%]*)%/.exec(orq);
+      if (m) rows = rows.filter((r) => `${r.name} ${r.name_local ?? ""} ${r.search_keywords ?? ""}`.toLowerCase().includes(m[1].toLowerCase()));
+    }
     const range = `0-${Math.max(0, rows.length - 1)}/${rows.length}`;
     if (req.method === "HEAD") return send(res, 200, undefined, { "content-range": range });
     if (wantsObject) return rows[0] ? send(res, 200, rows[0], { "content-range": range }) : send(res, 406, { code: "PGRST116", message: "no rows" });

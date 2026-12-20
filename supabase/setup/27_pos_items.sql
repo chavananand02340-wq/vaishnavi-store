@@ -22,6 +22,14 @@ do $$ begin
 exception when duplicate_object then null;
 end $$;
 
+-- Archive (part 35): items with no stock and no sale/purchase for a year are put away.
+-- Nothing is deleted (bills and GST registers still point at them); restore any time.
+alter table public.product_variants add column if not exists archived_at timestamptz;
+alter table public.product_variants add column if not exists archived_online boolean not null default false;
+comment on column public.product_variants.archived_at is 'Put away after a year with no stock and no movement. Null = in use.';
+comment on column public.product_variants.archived_online is 'The product was on the website when this item was put away (restore shows it again).';
+create index if not exists product_variants_archived_idx on public.product_variants (archived_at) where archived_at is not null;
+
 create index if not exists product_variants_barcode_idx on public.product_variants (barcode) where barcode is not null;
 create index if not exists product_variants_updated_idx on public.product_variants (updated_at, id);
 
@@ -29,6 +37,23 @@ create index if not exists product_variants_updated_idx on public.product_varian
 -- including ones not shown online, so it reads through the functions below.
 
 -- ---------- Helpers ----------------------------------------------------
+-- Brings a put-away item back (new stock arrived, or the owner restored it).
+create or replace function private.pos_unarchive(p_variant_id uuid)
+returns void language plpgsql security definer set search_path = '' as $$
+declare
+  v_pid uuid; v_online boolean;
+begin
+  -- read the old flag first: RETURNING would give the new (cleared) value
+  select product_id, archived_online into v_pid, v_online
+    from public.product_variants where id = p_variant_id and archived_at is not null for update;
+  if not found then return; end if;
+  update public.product_variants set archived_at = null, archived_online = false where id = p_variant_id;
+  if v_online then
+    update public.products set is_active = true where id = v_pid and not is_active;
+  end if;
+end $$;
+revoke all on function private.pos_unarchive(uuid) from public, anon, authenticated;
+
 create or replace function private.pos_slug(p_name text)
 returns text language sql immutable set search_path = '' as $$
   select coalesce(nullif(trim(both '-' from regexp_replace(lower(p_name), '[^a-z0-9]+', '-', 'g')), ''), 'items')
@@ -88,6 +113,7 @@ begin
            v.barcode as b, v.sku as c, private.pos_price(v) as p, v.mrp_paise as m,
            v.stock_qty as s, v.hsn_code as h, v.gst_rate as g,
            (v.is_active and p.is_active) as w,
+           (v.archived_at is not null) as a,
            greatest(v.updated_at, p.updated_at) as t
     from public.product_variants v
     join public.products p on p.id = v.product_id
@@ -175,10 +201,13 @@ begin
         values (v_pid, v_label, v_price, v_mrp, v_stock, v_code, v_barcode, v_hsn, v_gst, v_buy);
         v_ins := v_ins + 1;
       else
-        -- Items shown on the website keep the name written for customers;
+        -- Stock is back for a put-away item: bring it back first (it may return to the website).
+        if p_set_stock and v_stock > 0 then perform private.pos_unarchive(v_vid); end if;
+        -- Items shown on the website keep the name written for customers (also while put away);
         -- counter-only items follow the Trade Soft name.
-        update public.products set name = v_name
-          where id = v_pid and not is_active and name is distinct from v_name;
+        update public.products p set name = v_name
+          where p.id = v_pid and not p.is_active and p.name is distinct from v_name
+            and not exists (select 1 from public.product_variants x where x.product_id = p.id and x.archived_online);
         update public.product_variants set
             price_paise = v_price,
             mrp_paise = v_mrp,
@@ -206,7 +235,7 @@ begin
 end $$;
 
 -- ---------- Stock report (owner) --------------------------------------
--- p_filter: all | low | out | online | offline
+-- p_filter: all | low | out | online | offline | archived ("all" leaves out put-away items)
 create or replace function public.pos_stock_report(p_query text default null, p_filter text default 'all', p_offset integer default 0, p_limit integer default 50)
 returns jsonb language plpgsql stable security definer set search_path = '' as $$
 declare
@@ -224,13 +253,14 @@ begin
   with base as (
     select v.id, p.id as product_id, p.name, v.label, v.sku, v.barcode, v.stock_qty,
            private.pos_price(v) as price_paise, v.mrp_paise, v.purchase_price_paise, v.gst_rate,
-           (v.is_active and p.is_active) as online, c.name as category
+           (v.is_active and p.is_active) as online, c.name as category, v.archived_at
     from public.product_variants v
     join public.products p on p.id = v.product_id
     join public.categories c on c.id = p.category_id
     where (v_q is null
            or v.sku = v_q or v.barcode = v_q
            or (p.name || ' ' || coalesce(p.search_keywords, '')) ilike '%' || v_q || '%')
+      and (v.archived_at is null) = (coalesce(p_filter, 'all') <> 'archived')
       and case coalesce(p_filter, 'all')
             when 'low' then v.stock_qty between 1 and v_low
             when 'out' then v.stock_qty = 0

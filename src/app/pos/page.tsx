@@ -8,6 +8,7 @@ import { Icon } from "@/components/ui/Icon";
 import { ItemSearch } from "@/components/pos/ItemSearch";
 import { BillTable } from "@/components/pos/BillTable";
 import { TodayBills } from "@/components/pos/TodayBills";
+import { AddItemDialog } from "@/components/pos/AddItemDialog";
 import { usePosSync } from "@/hooks/usePosSync";
 import { formatPaise, paiseToRupeesInput } from "@/lib/money";
 import { addItem, billBreakup, billLabel, GST_RATES, MAX_LINE_QTY, PAYMENT_MODES, parseRupees, type BillLine, type MoneyMode, type PaymentMode, type PosItem } from "@/lib/pos";
@@ -43,6 +44,7 @@ export default function PosPage() {
   const [flash, setFlash] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [showBills, setShowBills] = useState(false);
+  const [newItem, setNewItem] = useState<{ name?: string; barcode?: string } | null>(null);
   const [loose, setLoose] = useState<{ name: string; rate: string; qty: string; gst: number } | null>(null);
   const [prefs, setPrefs] = useState<Prefs>({ paper: 80, printOnSave: true });
   const [shop, setShop] = useState<ShopInfo | null>(null);
@@ -193,7 +195,9 @@ export default function PosPage() {
   // Screen-wide keys (work even when focus is in another box).
   const keyRef = useRef<(e: KeyboardEvent) => boolean>(() => false);
   keyRef.current = (e: KeyboardEvent) => {
+    if (newItem) return false; // the New item form has the keyboard
     const map: Record<string, () => void> = {
+      F1: () => setNewItem({}),
       F2: focusSearch,
       F3: () => setShowBills(true),
       F6: () => setD((x) => ({ ...x, payment: "cash" })),
@@ -311,8 +315,9 @@ export default function PosPage() {
               onKey={searchKeys}
               onNotFound={(code) => {
                 beep(330, 250);
-                toast(`Barcode ${code} not found. Search by name, or add as loose item.`, "error");
+                setNewItem({ barcode: code });
               }}
+              onNew={(n) => setNewItem({ name: n })}
               onLoose={(n) => setLoose({ name: n, rate: "", qty: "1", gst: 0 })}
             />
             {loose && (
@@ -355,6 +360,9 @@ export default function PosPage() {
             )}
             <BillTable lines={d.lines} onQty={setQty} onRate={setRate} onRemove={remove} flashKey={flash} />
             <div className="flex flex-wrap gap-2">
+              <button type="button" className="btn-plain min-h-10" onClick={() => setNewItem({})}>
+                <Icon name="plus" /> New item <kbd className="hidden text-[11px] text-muted lg:inline">F1</kbd>
+              </button>
               <button type="button" className="btn-plain min-h-10" onClick={() => setLoose({ name: "", rate: "", qty: "1", gst: 0 })}>
                 <Icon name="plus" /> Loose item
               </button>
@@ -526,6 +534,21 @@ export default function PosPage() {
             <Icon name="check" /> {saving ? "Saving…" : "Save & Print"}
           </button>
         </div>
+      )}
+
+      {newItem && (
+        <AddItemDialog
+          start={newItem}
+          isOwner={role === "owner"}
+          onClose={() => (setNewItem(null), focusSearch())}
+          onLoose={(n) => (setNewItem(null), setLoose({ name: n, rate: "", qty: "1", gst: 0 }))}
+          onAdded={(it) => {
+            setNewItem(null);
+            addLine(it);
+            void sync.sync();
+            focusSearch();
+          }}
+        />
       )}
 
       {showBills && (

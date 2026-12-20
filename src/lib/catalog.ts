@@ -8,7 +8,7 @@ import type { CardProduct, Product, Variant } from "@/types/catalog";
 
 /** Columns the storefront and panel read for a product. */
 export const PRODUCT_SELECT =
-  "id, name, name_local, description, category_id, is_active, is_featured, product_variants(id, label, price_paise, mrp_paise, sale_price_paise, sale_ends_at, stock_qty, is_active, sort_order), product_images(id, storage_path, sort_order)";
+  "id, name, name_local, description, category_id, is_active, is_featured, product_variants(id, label, price_paise, mrp_paise, sale_price_paise, sale_ends_at, stock_qty, is_active, archived_at, barcode, sort_order), product_images(id, storage_path, sort_order)";
 export const CATEGORY_SELECT = "id, name, slug, sort_order, is_active, image_path";
 
 /** Public URL of a photo in Supabase Storage. */
@@ -36,7 +36,7 @@ export function comparePrice(v: Variant, now = Date.now()): number | null {
 }
 
 export function activeVariants(p: Pick<Product, "product_variants">): Variant[] {
-  return [...(p.product_variants ?? [])].filter((v) => v.is_active).sort((a, b) => a.sort_order - b.sort_order || a.price_paise - b.price_paise);
+  return [...(p.product_variants ?? [])].filter((v) => v.is_active && !v.archived_at).sort((a, b) => a.sort_order - b.sort_order || a.price_paise - b.price_paise);
 }
 
 /** Database product → small card for the UI. `null` if nothing is on sale. */
