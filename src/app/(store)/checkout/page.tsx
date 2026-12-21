@@ -10,6 +10,9 @@ import { useQuote } from "@/hooks/useQuote";
 import { PageBar } from "@/components/store/PageBar";
 import { Bill } from "@/components/store/Bill";
 import { CouponBox } from "@/components/store/CouponBox";
+import { PointsBox } from "@/components/store/PointsBox";
+import { pointsFor } from "@/lib/points";
+import { savePromoChoice } from "@/services/points";
 import {
   checkoutAttemptKey,
   endCheckoutAttempt,
@@ -42,7 +45,12 @@ function Field({ id, label, hint, error, children }: { id: string; label: string
 
 export default function CheckoutPage() {
   const router = useRouter();
-  const { ready, lines, clear } = useCart();
+  const { ready, lines, clear, settings } = useCart();
+  const points = settings?.loyalty_enabled && settings.loyalty_on_web !== false ? settings : null;
+  const [promo, setPromo] = useState(false);
+  // "Add your email?" asked once per checkout, only when the email box is empty.
+  const [askEmail, setAskEmail] = useState(false);
+  const askedRef = useRef(false);
   const [d, setD] = useState<Details>(EMPTY_DETAILS);
   const [payment, setPayment] = useState<"cod" | "upi" | "online">("cod");
   const [error, setError] = useState<string | null>(null);
@@ -131,10 +139,16 @@ export default function CheckoutPage() {
   const hasErrors = Object.values(errs).some(Boolean);
   const canSubmit = Boolean(q && q.store_open && !q.below_min_order && (q.cod_available || q.upi_available || q.online_available)) && !submitting && !loading;
 
-  async function submit(e: React.FormEvent) {
-    e.preventDefault();
+  async function submit(e: React.FormEvent | null, skipEmail = false) {
+    e?.preventDefault();
     setTouched(true);
     if (hasErrors || !q || !keyRef.current) return;
+    if (!d.email.trim() && !skipEmail && !askedRef.current) {
+      askedRef.current = true;
+      setAskEmail(true);
+      return;
+    }
+    setAskEmail(false);
     setSubmitting(true);
     setError(null);
     setNotice(null);
@@ -161,6 +175,7 @@ export default function CheckoutPage() {
       // Location is a bonus (waits at most 3 s); the address is already saved.
       if (spot && !res.duplicate) await setOrderLocation(res.public_token, spot);
       if (!res.duplicate && payment !== "online") requestOrderEmail(res.public_token);
+      if (!res.duplicate && points && d.email.trim()) await savePromoChoice(res.public_token, promo);
       saveOrder({
         token: res.public_token,
         no: res.order_no,
@@ -204,9 +219,20 @@ export default function CheckoutPage() {
               <input id="phone" className="field rounded-l-none" type="tel" inputMode="numeric" autoComplete="tel-national" value={d.phone} onChange={set("phone")} maxLength={14} />
             </div>
           </Field>
-          <Field id="email" label="Email (optional)" hint="We'll email your order receipt." error={err("email")}>
+          <Field
+            id="email"
+            label="Email (optional)"
+            hint={points ? "Order receipt and your reward points, by email." : "We'll email your order receipt."}
+            error={err("email")}
+          >
             <input id="email" className="field" type="email" inputMode="email" autoComplete="email" value={d.email} onChange={set("email")} maxLength={120} placeholder="you@gmail.com" />
           </Field>
+          {points && d.email.trim() && (
+            <label className="-mt-2 flex items-center gap-2 text-[14.5px]">
+              <input type="checkbox" className="size-5 accent-[var(--color-brand-700)]" checked={promo} onChange={(e) => setPromo(e.target.checked)} />
+              Email me offers and deals (stop any time)
+            </label>
+          )}
           <LocationButton spot={spot} onSpot={setSpot} onPlace={applyPlace} />
           <Field id="address" label="House no., building, street, area" error={err("address")}>
             <textarea id="address" className="field min-h-[84px]" autoComplete="street-address" value={d.address} onChange={set("address")} maxLength={240} placeholder="Flat 2, Lucky Tower, Station Road" />
@@ -263,6 +289,15 @@ export default function CheckoutPage() {
           onRemove={() => saveCoupon(null)}
         />
 
+        {points && q && (
+          <PointsBox
+            phone={phoneDigits}
+            cartPaise={q.subtotal_paise}
+            coupon={coupon && !coupon.startsWith("PT") ? coupon : null}
+            onCoupon={(c) => saveCoupon(c)}
+          />
+        )}
+
         <section className="space-y-2 rounded-[var(--radius-card)] bg-white p-4 ring-1 ring-line">
           <h2 className="mb-1 flex items-center gap-2 text-[17px] font-bold">
             <Icon name="rupee" className="size-5 text-brand-700" /> How will you pay?
@@ -308,6 +343,12 @@ export default function CheckoutPage() {
               <p className="text-[15px] text-muted">{loading ? "Working out your bill…" : pinValid ? "" : "Enter your PIN code to see the delivery charge."}</p>
             )}
           </div>
+          {q && points && pointsFor(q.subtotal_paise - q.discount_paise, Number(points.loyalty_points_per_100 ?? 0)) > 0 && (
+            <p className="mt-3 rounded-xl bg-amber-50 px-3 py-2 text-[14.5px] font-semibold text-amber-900">
+              🎁 You&apos;ll earn {pointsFor(q.subtotal_paise - q.discount_paise, Number(points.loyalty_points_per_100))} reward points on this order
+              {payment === "online" ? " once it is paid" : " when it is delivered"}.
+            </p>
+          )}
           {q && (
             <p className="mt-3 flex items-center gap-2 text-[14px] text-muted">
               <Icon name="clock" className="size-4" /> Reaches you about {q.eta_minutes} minutes after the shop confirms.
@@ -327,6 +368,37 @@ export default function CheckoutPage() {
           </div>
         </div>
       </form>
+
+      {askEmail && (
+        <div className="fixed inset-0 z-[60] flex items-end justify-center bg-black/40 sm:items-center sm:p-4" role="dialog" aria-modal="true" aria-labelledby="ask-email-title">
+          <div className="w-full max-w-md rounded-t-3xl bg-white p-5 shadow-2xl sm:rounded-3xl">
+            <p className="text-[40px] leading-none">{points ? "🎁" : "📧"}</p>
+            <h2 id="ask-email-title" className="mt-2 font-display text-[21px] font-extrabold leading-tight">
+              {points ? "Add your email so you don't miss your rewards" : "Add your email for the receipt?"}
+            </h2>
+            <p className="mt-1 text-[15px] text-muted">
+              {points && q
+                ? `This order earns ${pointsFor(q.subtotal_paise - q.discount_paise, Number(points.loyalty_points_per_100 ?? 0))} points. With an email you get your order receipt, your points updates and the code to use them.`
+                : "We'll send your order receipt and updates."}
+            </p>
+            <div className="mt-4 grid gap-2">
+              <button
+                type="button"
+                className="btn-brand min-h-12 text-[17px]"
+                onClick={() => {
+                  setAskEmail(false);
+                  setTimeout(() => document.getElementById("email")?.focus(), 50);
+                }}
+              >
+                Add my email
+              </button>
+              <button type="button" className="btn-plain min-h-12" onClick={() => void submit(null, true)}>
+                {points ? "Continue without (points stay on my number)" : "Continue without email"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </>
   );
 }

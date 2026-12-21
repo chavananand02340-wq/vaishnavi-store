@@ -202,9 +202,13 @@ const TOP_LINKS = [
 /** Tab and laptop menu (phones use the bottom menu instead). */
 function TopNav() {
   const path = usePathname();
+  const { settings } = useCart();
+  const links = settings?.loyalty_enabled
+    ? [...TOP_LINKS, { href: "/points", label: "My points", icon: "gift", match: (p: string) => p.startsWith("/points") }]
+    : TOP_LINKS;
   return (
     <nav aria-label="Main" className="ml-2 hidden items-center gap-1 md:flex">
-      {TOP_LINKS.map((l) => {
+      {links.map((l) => {
         const on = l.match(path);
         return (
           <Link

@@ -12,7 +12,7 @@ export type EmailEvent = "placed" | "packing";
 export type SendResult = { ok: boolean; reason?: string; sent?: number };
 
 /** Sends one email. Never throws; returns false and logs on failure. */
-async function sendEmail(msg: { to: string; subject: string; html: string; replyTo?: string | null; fromName: string }): Promise<boolean> {
+export async function sendEmail(msg: { to: string; subject: string; html: string; replyTo?: string | null; fromName: string }): Promise<boolean> {
   const e = serverEnv();
   const from = e.emailFrom || `${msg.fromName} <onboarding@resend.dev>`;
   try {

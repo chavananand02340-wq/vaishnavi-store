@@ -4,6 +4,7 @@ import { orderLabel } from "@/config/site";
 import { anonDb } from "@/server/db";
 import { hmacHex, razorpay, safeEqual } from "@/server/razorpay";
 import { sendOrderEmails } from "@/server/email/send";
+import { sendPointsEmail } from "@/server/points";
 
 /**
  * Online payment (Razorpay). The amount always comes from the database, never the browser.
@@ -86,7 +87,10 @@ async function markPaid(rpOrderId: string, rpPaymentId: string | null, amountPai
   const e = serverEnv();
   const { data } = await anonDb().rpc("mark_online_paid", { p_secret: e.notifySecret, p_rp_order: rpOrderId, p_rp_payment: rpPaymentId, p_amount_paise: amountPaise });
   const r = data as MarkPaid;
-  if (r?.ok && !r.already && r.public_token) await sendOrderEmails(r.public_token, "placed", origin);
+  if (r?.ok && !r.already && r.public_token) {
+    await sendOrderEmails(r.public_token, "placed", origin);
+    await sendPointsEmail({ token: r.public_token }, origin); // paid online → points earned
+  }
   return r;
 }
 

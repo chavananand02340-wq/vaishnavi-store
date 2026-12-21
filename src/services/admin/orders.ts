@@ -116,11 +116,26 @@ async function act(fn: string, args: Record<string, unknown>): Promise<ActionRes
   }
 }
 
+/** Delivered or paid: points were earned, so email them (quietly; never blocks the screen). */
+async function emailPoints(orderId: string, r: ActionResult): Promise<ActionResult> {
+  if (!r.ok) return r;
+  try {
+    const { data } = await supabase().from("orders").select("phone").eq("id", orderId).maybeSingle();
+    if (data?.phone) void fetch("/api/points/notify", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ phone: data.phone }) }).catch(() => {});
+  } catch {
+    /* the email is a nice-to-have */
+  }
+  return r;
+}
+
 export const orderActions = {
   /** Move to the next stage. `eta` (minutes) is set when confirming a new order. */
-  advance: (orderId: string, to: OrderStatus, eta: number | null) => act("update_order_status", { p_order_id: orderId, p_to: to, p_eta_minutes: eta }),
+  advance: async (orderId: string, to: OrderStatus, eta: number | null) => {
+    const r = await act("update_order_status", { p_order_id: orderId, p_to: to, p_eta_minutes: eta });
+    return to === "delivered" ? emailPoints(orderId, r) : r;
+  },
   cancel: (orderId: string, reason: string) => act("update_order_status", { p_order_id: orderId, p_to: "cancelled", p_note: reason }),
   /** Item not in stock today: removed from the bill, total recalculated. */
   removeItem: (orderId: string, itemId: number) => act("mark_item_unavailable", { p_order_id: orderId, p_item_id: itemId }),
-  markPaid: (orderId: string) => act("set_payment_status", { p_order_id: orderId, p_status: "paid" }),
+  markPaid: async (orderId: string) => emailPoints(orderId, await act("set_payment_status", { p_order_id: orderId, p_status: "paid" })),
 };

@@ -16,7 +16,20 @@ const settings = {
   sale_enabled: true, sale_title: "Diwali Sale", sale_subtitle: "On sweets, dry fruits and pooja items. Till 3 Nov.", sale_percent: 20,
   sale_coupon_code: "DIWALI10", sale_theme: "festive", sale_image_path: null, sale_link_url: null, legal_name: "Vaishnavi Store (Prop. Sangita Shiwarkar)", gstin: null,
   fssai_number: "21524000000000", support_email: "vaishnavistore.web@gmail.com", notify_email: "vaishnavistore.web@gmail.com",
+  loyalty_enabled: true, loyalty_points_per_100: 3, loyalty_redeem_points: 100, loyalty_redeem_paise: 2500, loyalty_min_redeem: 100,
+  loyalty_max_bill_pct: 20, loyalty_expiry_months: 12, loyalty_on_web: true, loyalty_on_counter: true, loyalty_on_credit: true,
 };
+const rewards = [
+  { id: "00000000-0000-4000-8000-0000000000r1".replace("r1", "a1"), name: "1 kg Shakkar free", points: 500, value_paise: 5500, is_active: true, sort_order: 0 },
+  { id: "00000000-0000-4000-8000-0000000000a2", name: "1 L Fortune oil free", points: 800, value_paise: 16500, is_active: true, sort_order: 1 },
+];
+const pointsCard = (points) => ({ points, value_paise: Math.floor(points / 100) * 2500, redeem_points: 100, redeem_paise: 2500, min_redeem: 100, max_bill_pct: 20, points_per_100: 3, expiry_months: 12, rewards: rewards.map(({ id, name, points: p, value_paise }) => ({ id, name, points: p, value_paise })) });
+const pointsHistory = [
+  { at: iso(24 * 2), kind: "earn", points: 36, note: "Website order #1042" },
+  { at: iso(24 * 9), kind: "earn", points: 54, note: "Counter bill #318" },
+  { at: iso(24 * 20), kind: "redeem", points: -100, note: "Used at the counter" },
+  { at: iso(24 * 35), kind: "earn", points: 390, note: "Counter bill #201" },
+];
 const coupons = [
   { id: "c0000000-0000-4000-8000-000000000001", code: "DIWALI10", description: "Diwali offer: 10% off, up to ₹100", kind: "percent", value: 10, min_order_paise: 30000, max_discount_paise: 10000, starts_at: null, ends_at: new Date(now + 9 * 864e5).toISOString(), usage_limit: 200, used_count: 37, per_phone_limit: 1, show_in_checkout: true, is_active: true, created_at: iso(3000) },
   { id: "c0000000-0000-4000-8000-000000000002", code: "FIRST50", description: null, kind: "flat", value: 5000, min_order_paise: 50000, max_discount_paise: null, starts_at: null, ends_at: null, usage_limit: null, used_count: 12, per_phone_limit: 1, show_in_checkout: true, is_active: true, created_at: iso(6000) },
@@ -257,6 +270,7 @@ const server = http.createServer(async (req, res) => {
   // RPC
   if (path.startsWith("/rest/v1/rpc/")) {
     const fn = path.split("/").pop();
+    const role = roleFrom(req);
     if (fn === "pos_catalog") return send(res, 200, { rows: json.p_since ? [] : posItems, server_time: new Date().toISOString() });
     if (fn === "pos_create_bill") {
       const dup = posBills.find((b) => b.idempotency_key === json.p_key);
@@ -355,6 +369,40 @@ const server = http.createServer(async (req, res) => {
     if (fn === "pos_restore_item") return send(res, 200, { ok: true, already: false });
     if (fn === "pos_photo_cleanup_list") return send(res, 200, { days: 365, photos: 52, products: 41, bytes: 4823000, items: Array.from({ length: 52 }, (_, k) => ({ id: uuid(`ph${k}`), path: `products/p${k}.webp`, product: `Slow Seller ${Math.floor(k / 1.3)}`, product_id: uuid(`pp${Math.floor(k / 1.3)}`) })) });
     if (fn === "pos_photo_cleanup_done") return send(res, 200, { removed: (json.p_ids ?? []).length });
+    // ---------- Reward points ----------
+    if (fn === "loyalty_issue_code") return send(res, 200, json.p_phone === "9000000000" ? { ok: false, code: "no_email", message: "No email on this number. Add your email on your next order, or ask at the shop." } : { ok: true, email: "ravi.kumar@gmail.com", name: "Ravi Kumar", otp: "123456" });
+    if (fn === "loyalty_open") return send(res, 200, json.p_code === "123456" ? { ok: true, session: uuid("sess"), name: "Ravi Kumar", email: "ravi.kumar@gmail.com", promo_ok: false, card: pointsCard(380), history: pointsHistory } : { ok: false, code: "bad_code", message: "Wrong or expired code." });
+    if (fn === "loyalty_use_web") {
+      const pts = json.p_reward ? rewards.find((r) => r.id === json.p_reward)?.points ?? 0 : Math.floor((json.p_points ?? 0) / 100) * 100;
+      const value = json.p_reward ? rewards.find((r) => r.id === json.p_reward)?.value_paise ?? 0 : (pts / 100) * 2500;
+      const code = "PT" + Math.random().toString(36).slice(2, 12).toUpperCase().padEnd(10, "X");
+      coupons.push({ id: uuid(code), code, description: `${pts} reward points`, kind: "flat", value, min_order_paise: value * 5, max_discount_paise: null, usage_limit: 1, used_count: 0, per_phone_limit: 1, show_in_checkout: false, is_active: true, starts_at: null, ends_at: null });
+      return send(res, 200, { ok: true, points: pts, value_paise: value, reward: json.p_reward ? rewards.find((r) => r.id === json.p_reward)?.name : null, coupon: code, balance: 380 - pts });
+    }
+    if (fn === "loyalty_join" || fn === "loyalty_unsubscribe") return send(res, 200, true);
+    if (fn === "loyalty_for_notify") return send(res, 200, { ok: false, code: "nothing" });
+    if (fn === "pos_loyalty_info") return send(res, 200, { ok: true, member: true, name: "Ravi Kumar", email: json.p_phone === "9000000000" ? null : "ra•••@gmail.com", card: pointsCard(json.p_phone === "9000000000" ? 60 : 380) });
+    if (fn === "pos_loyalty_use") {
+      if (role !== "owner" && json.p_code !== "123456") return send(res, 200, { ok: false, code: "bad_code", message: "Wrong or expired code." });
+      const r = json.p_reward ? rewards.find((x) => x.id === json.p_reward) : null;
+      const pts = r ? r.points : Math.floor((json.p_points ?? 0) / 100) * 100;
+      return send(res, 200, { ok: true, points: pts, value_paise: r ? r.value_paise : (pts / 100) * 2500, reward: r?.name ?? null, balance: 380 - pts });
+    }
+    if (fn === "pos_loyalty_unuse") return send(res, 200, { ok: true, removed: 1 });
+    if (fn === "pos_loyalty_member") return send(res, 200, { ok: true });
+    if (fn === "loyalty_members_list") return send(res, 200, {
+      total: 3,
+      rows: [
+        { id: uuid("m1"), phone: "9876543210", name: "Ravi Kumar", email: "ravi.kumar@gmail.com", promo_ok: true, last_activity_at: iso(48), points: 380 },
+        { id: uuid("m2"), phone: "9123456780", name: "Sunita Bhoyar", email: null, promo_ok: false, last_activity_at: iso(200), points: 126 },
+        { id: uuid("m3"), phone: "9822012345", name: "Amit Wankhede", email: "amitw@yahoo.in", promo_ok: false, last_activity_at: iso(5), points: 42 },
+      ],
+      summary: { members: 3, with_email: 2, promo_ok: 1, points_out: 548, value_out_paise: 12500, earned_30d: 312, used_30d: 100 },
+    });
+    if (fn === "loyalty_member_detail") return send(res, 200, { id: json.p_member, phone: "9876543210", name: "Ravi Kumar", email: "ravi.kumar@gmail.com", promo_ok: true, last_activity_at: iso(48), points: 380,
+      history: pointsHistory.map((h, i) => ({ ...h, id: i + 1, lapsed: false, order_id: null, bill_id: null })) });
+    if (fn === "loyalty_adjust") return send(res, 200, { ok: true, points: 390 });
+    if (fn === "loyalty_promo_list") return send(res, 200, [{ name: "Ravi Kumar", email: "ravi.kumar@gmail.com", phone: "9876543210", since: iso(48) }]);
     if (fn === "pos_match_candidates") {
       const codes = new Set(posItems.map((i) => i.c).filter(Boolean));
       const web = [
@@ -405,6 +453,7 @@ const server = http.createServer(async (req, res) => {
       ]; break;
       case "banners": rows = []; break;
       case "pos_bills": rows = role ? posBills : []; break;
+      case "loyalty_rewards": rows = rewards; break;
       case "coupons": rows = role === "owner" ? coupons : coupons.filter((c) => c.is_active && c.show_in_checkout); break;
       default: rows = [];
     }

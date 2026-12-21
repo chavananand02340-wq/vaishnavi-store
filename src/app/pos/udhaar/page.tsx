@@ -12,6 +12,7 @@ import { formatPaise, paiseToRupeesInput } from "@/lib/money";
 import { billLabel, parseRupees, whatsappLink, type MoneyMode } from "@/lib/pos";
 import { istDate, istTime } from "@/lib/time";
 import { cachedShopInfo } from "@/services/pos";
+import { notifyPoints } from "@/services/points";
 import {
   addLedgerEntry,
   cancelLedgerEntry,
@@ -140,6 +141,7 @@ function KhataPanel({ id, isOwner, onClose, onChanged }: { id: string; isOwner: 
       const balance = await receivePayment(key, id, p, mode, note);
       toast(`Received ${formatPaise(p)} · baaki ${formatPaise(Math.max(balance, 0))}`);
       setLastPaid({ amount: p, balance });
+      notifyPoints(st.data?.phone); // udhaar paid back earns points
       setAmount("");
       setNote("");
       setKey(crypto.randomUUID());
