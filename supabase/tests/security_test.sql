@@ -41,7 +41,7 @@ select pg_temp.check(pg_temp.fails($$select * from public.admin_users$$), 'publi
 select pg_temp.check(pg_temp.fails($$select * from private.secrets$$), 'public cannot read secrets');
 select pg_temp.check(pg_temp.fails($$select public.pos_catalog()$$), 'public cannot open the billing catalogue');
 select pg_temp.check(pg_temp.fails($$select public.pos_stock_report(null, 'all')$$), 'public cannot see the stock report');
-select pg_temp.check(pg_temp.fails($$select public.pos_gst_report(current_date, current_date)$$), 'public cannot see GST reports');
+select pg_temp.check(pg_temp.fails($$select public.pos_gst_report((now() at time zone 'Asia/Kolkata')::date, (now() at time zone 'Asia/Kolkata')::date)$$), 'public cannot see GST reports');
 select pg_temp.check(pg_temp.fails($$select public.mark_online_paid('guess', 'order_x', 'pay_x', 100)$$) or
   (select (public.mark_online_paid('guess', 'order_x', 'pay_x', 100) ->> 'ok')::boolean is distinct from true),
   'public cannot mark an order paid without the server secret');
@@ -52,7 +52,7 @@ set role authenticated;
 set request.jwt.claim.sub = '22222222-2222-2222-2222-222222222222';
 select pg_temp.check(pg_temp.fails($$select purchase_price_paise from public.product_variants$$), 'staff cannot read purchase price');
 select pg_temp.check(pg_temp.fails($$select public.pos_stock_report(null, 'all')$$), 'staff cannot see the stock report (has cost)');
-select pg_temp.check(pg_temp.fails($$select public.pos_item_profit(current_date, current_date, 10)$$), 'staff cannot see profit');
+select pg_temp.check(pg_temp.fails($$select public.pos_item_profit((now() at time zone 'Asia/Kolkata')::date, (now() at time zone 'Asia/Kolkata')::date, 10)$$), 'staff cannot see profit');
 select pg_temp.check(pg_temp.fails($$truncate public.orders$$), 'staff cannot empty orders');
 select pg_temp.check(pg_temp.fails($$truncate public.pos_bills$$), 'staff cannot empty bills');
 select pg_temp.check(pg_temp.fails($$truncate public.audit_log$$), 'staff cannot empty the audit log');
