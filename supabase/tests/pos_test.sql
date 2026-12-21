@@ -170,7 +170,7 @@ select pg_temp.check(jsonb_array_length(public.pos_list_bills()) = 3
   and (public.pos_list_bills() -> 0 ->> 'bill_no')::int = 3
   and jsonb_array_length(public.pos_list_bills() -> 1 -> 'items') = 2,
   'bill list: newest first, with items');
-select pg_temp.check(pg_temp.fails($$select public.pos_list_bills(current_date - 3)$$), 'staff cannot list other days');
+select pg_temp.check(pg_temp.fails($$select public.pos_list_bills((now() at time zone 'Asia/Kolkata')::date - 3)$$), 'staff cannot list other days');
 select pg_temp.check(public.pos_customer_by_phone('98765 43210') ->> 'name' = 'Ravi', 'mobile number finds the customer name');
 select pg_temp.check(public.pos_customer_by_phone('9000000000') is null, 'unknown number: no name');
 select pg_temp.check(
@@ -178,7 +178,7 @@ select pg_temp.check(
       and (s ->> 'upi_paise')::int = 41400
    from public.pos_day_summary() s),
   'day summary adds up by payment mode');
-select pg_temp.check(pg_temp.fails($$select public.pos_day_summary(current_date - 3)$$), 'staff cannot see other days');
+select pg_temp.check(pg_temp.fails($$select public.pos_day_summary((now() at time zone 'Asia/Kolkata')::date - 3)$$), 'staff cannot see other days');
 select pg_temp.check(pg_temp.fails($$select public.pos_stock_report()$$), 'staff cannot see stock value report');
 
 -- website and counter share stock -------------------------------------------

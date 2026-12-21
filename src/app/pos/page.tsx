@@ -9,6 +9,8 @@ import { ItemSearch } from "@/components/pos/ItemSearch";
 import { BillTable } from "@/components/pos/BillTable";
 import { TodayBills } from "@/components/pos/TodayBills";
 import { AddItemDialog } from "@/components/pos/AddItemDialog";
+import { PointsPanel, type CounterUse } from "@/components/pos/PointsPanel";
+import { counterPoints, notifyPoints, saveCounterMember, unspendAtCounter, type CounterPoints } from "@/services/points";
 import { usePosSync } from "@/hooks/usePosSync";
 import { formatPaise, paiseToRupeesInput } from "@/lib/money";
 import { addItem, billBreakup, billLabel, GST_RATES, MAX_LINE_QTY, PAYMENT_MODES, parseRupees, type BillLine, type MoneyMode, type PaymentMode, type PosItem } from "@/lib/pos";
@@ -20,8 +22,12 @@ import { cachedShopInfo, daySummary, findCustomer, loadShopInfo, printFromBill, 
 const DRAFT_KEY = "vs-pos-draft";
 const PREFS_KEY = "vs-pos-prefs";
 type Prefs = { paper: PaperWidth; printOnSave: boolean };
-type Draft = { lines: BillLine[]; payment: PaymentMode; discount: string; name: string; phone: string; cash: string; paidNow: string; paidMode: MoneyMode };
-const EMPTY: Draft = { lines: [], payment: "cash", discount: "", name: "", phone: "", cash: "", paidNow: "", paidMode: "cash" };
+type Draft = {
+  lines: BillLine[]; payment: PaymentMode; discount: string; name: string; phone: string; cash: string; paidNow: string; paidMode: MoneyMode;
+  /** Reward points used on this bill (the key ties them to the bill when it is saved). */
+  billKey?: string; points?: CounterUse | null; pointsPhone?: string; email?: string;
+};
+const EMPTY: Draft = { lines: [], payment: "cash", discount: "", name: "", phone: "", cash: "", paidNow: "", paidMode: "cash", points: null, email: "" };
 
 const newKey = () => crypto.randomUUID();
 const shortRef = () => `${new Date().toISOString().slice(11, 16).replace(":", "")}${Math.floor(Math.random() * 90 + 10)}`;
@@ -52,6 +58,7 @@ export default function PosPage() {
   const [, tick] = useState(0);
   const [regular, setRegular] = useState<string | null>(null);
   const [khata, setKhata] = useState<{ balance: number; limit: number | null } | null>(null);
+  const [pts, setPts] = useState<Extract<CounterPoints, { ok: true }> | null>(null);
 
   // Restore an unfinished bill (refresh / power cut) and printer settings.
   useEffect(() => {
@@ -80,8 +87,12 @@ export default function PosPage() {
   useEffect(() => {
     setRegular(null);
     setKhata(null);
+    setPts(null);
     if (!/^[6-9]\d{9}$/.test(phone10)) return;
     let alive = true;
+    void counterPoints(phone10)
+      .then((r) => alive && r.ok && setPts(r))
+      .catch(() => {});
     void findCustomer(phone10).then((c) => {
       if (!alive || !c) return;
       if (c.name) setD((x) => (x.name.trim() ? x : { ...x, name: c.name! }));
@@ -93,7 +104,15 @@ export default function PosPage() {
     };
   }, [phone10]);
 
-  const discountPaise = parseRupees(d.discount) ?? 0;
+  // Points belong to the number they were used for: changing the number takes them off.
+  useEffect(() => {
+    if (d.points && d.pointsPhone !== phone10) {
+      if (d.billKey) void unspendAtCounter(d.billKey).catch(() => {});
+      setD((x) => ({ ...x, points: null, pointsPhone: undefined }));
+    }
+  }, [phone10, d.points, d.pointsPhone, d.billKey]);
+  const pointsPaise = d.points?.value_paise ?? 0;
+  const discountPaise = (parseRupees(d.discount) ?? 0) + pointsPaise;
   const br = useMemo(() => billBreakup(d.lines, discountPaise), [d.lines, discountPaise]);
   const cashGiven = d.payment === "cash" ? parseRupees(d.cash) : null;
   const change = cashGiven != null && cashGiven >= br.total ? cashGiven - br.total : null;
@@ -144,7 +163,7 @@ export default function PosPage() {
     if (overLimit && !window.confirm(`Udhaar will be ${formatPaise(khataAfter!)}, above this customer's limit of ${formatPaise(khata!.limit!)}. Give udhaar anyway?`)) return;
     setSaving(true);
     const draft: DraftBill = {
-      key: newKey(),
+      key: d.billKey ?? newKey(),
       ref: shortRef(),
       billedAt: new Date().toISOString(),
       lines: d.lines,
@@ -173,6 +192,12 @@ export default function PosPage() {
           toast(`Stock was lower than sold for: ${r.short.map((s) => s.name).join(", ")}. Check the count in Items & stock.`, "error");
         }
         refreshToday();
+        if (/^[6-9]\d{9}$/.test(phone10)) {
+          // Email typed at the counter, then the "you earned points" email.
+          const em = d.email?.trim();
+          if (em) await saveCounterMember(phone10, d.name.trim() || null, em, null).catch(() => null);
+          notifyPoints(phone10);
+        }
       } else {
         if (withPrint) print(receiptHtml(printFromDraft(draft, { cashGiven: cash, credit }), printShop(shop), prefs.paper));
         toast(`No internet: bill ${billLabel(null, draft.ref)} kept on this computer. It will be sent automatically.`, "error");
@@ -186,8 +211,14 @@ export default function PosPage() {
     }
   }
 
+  function removePoints() {
+    if (d.billKey) void unspendAtCounter(d.billKey).catch(() => {});
+    setD((x) => ({ ...x, points: null }));
+  }
+
   function clearBill() {
     if (d.lines.length && !window.confirm("Clear this bill?")) return;
+    if (d.points) removePoints();
     setD({ ...EMPTY, payment: d.payment });
     focusSearch();
   }
@@ -391,6 +422,30 @@ export default function PosPage() {
                 </label>
               </div>
               {regular && <p className="text-[13px] font-semibold text-emerald-800">Regular customer: {regular}</p>}
+              {pts?.card && (
+                <PointsPanel
+                  phone={phone10}
+                  billKey={() => {
+                    if (d.billKey) return d.billKey;
+                    const k = newKey();
+                    setD((x) => ({ ...x, billKey: k }));
+                    return k;
+                  }}
+                  billPaise={Math.max(0, br.subtotal - (parseRupees(d.discount) ?? 0))}
+                  card={pts.card}
+                  email={pts.email ?? null}
+                  isOwner={role === "owner"}
+                  used={d.points ?? null}
+                  onUsed={(u) => setD((x) => ({ ...x, points: u, pointsPhone: phone10 }))}
+                  onRemove={removePoints}
+                />
+              )}
+              {pts && /^[6-9]\d{9}$/.test(phone10) && !pts.email && (
+                <label className="block">
+                  <span className="label">Email (optional, for points and offers)</span>
+                  <input className="field py-2" type="email" inputMode="email" autoComplete="off" value={d.email ?? ""} maxLength={120} onChange={(e) => setD({ ...d, email: e.target.value })} placeholder="customer@gmail.com" />
+                </label>
+              )}
               {khata && khata.balance !== 0 && (
                 <p className={`rounded-lg px-2.5 py-1.5 text-[13.5px] font-bold ${khata.balance > 0 ? "bg-amber-50 text-amber-900" : "bg-emerald-50 text-emerald-900"}`}>
                   {khata.balance > 0 ? `Udhaar baaki ${formatPaise(khata.balance)}` : `Advance ${formatPaise(-khata.balance)}`}
@@ -421,6 +476,12 @@ export default function PosPage() {
                 <span>Items ({br.items} pcs)</span>
                 <span className="font-semibold">{formatPaise(br.subtotal)}</span>
               </div>
+              {pointsPaise > 0 && (
+                <div className="flex justify-between text-amber-900">
+                  <span>🎁 Points</span>
+                  <span className="font-semibold">−{formatPaise(pointsPaise)}</span>
+                </div>
+              )}
               <label className="flex items-center justify-between gap-2">
                 <span>Discount ₹</span>
                 <input className="field w-28 py-1.5 text-right" inputMode="decimal" value={d.discount} onChange={(e) => setD({ ...d, discount: e.target.value })} placeholder="0" />

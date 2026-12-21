@@ -37,7 +37,7 @@ select pg_temp.check(
      jsonb_build_array(
        jsonb_build_object('variant_id', :'parle', 'qty', 24, 'rate_paise', 2000, 'mrp_paise', 2600, 'sale_price_paise', 2500),
        jsonb_build_object('variant_id', :'salt', 'qty', 10, 'rate_paise', 2300)),
-     'Shree Traders', '27aaaaa0000a1z5', 'ST/551', current_date) r),
+     'Shree Traders', '27aaaaa0000a1z5', 'ST/551', (now() at time zone 'Asia/Kolkata')::date) r),
   'purchase saved: GST added on top of rates without GST');
 select pg_temp.check((select stock_qty from public.product_variants where sku = '1001') = 34, 'purchase adds stock');
 reset role;
@@ -85,8 +85,8 @@ select pg_temp.check(
   (select (public.pos_cancel_stock_doc(id, 'wrong') ->> 'ok')::boolean from public.stock_docs where idempotency_key = 'f0000000-0000-0000-0000-000000000003'),
   'owner cancels a challan');
 select pg_temp.check((select stock_qty from public.product_variants where sku = '1002') = 0, 'cancel takes the stock back out');
-select pg_temp.check(jsonb_array_length(public.pos_list_stock_docs(current_date, current_date)) = 3, 'list shows today''s documents');
-select pg_temp.check(jsonb_array_length(public.pos_list_stock_docs(current_date, current_date, 'purchase')) = 1, 'list filters by kind');
+select pg_temp.check(jsonb_array_length(public.pos_list_stock_docs((now() at time zone 'Asia/Kolkata')::date, (now() at time zone 'Asia/Kolkata')::date)) = 3, 'list shows today''s documents');
+select pg_temp.check(jsonb_array_length(public.pos_list_stock_docs((now() at time zone 'Asia/Kolkata')::date, (now() at time zone 'Asia/Kolkata')::date, 'purchase')) = 1, 'list filters by kind');
 select pg_temp.check(jsonb_array_length(public.pos_list_parties()) = 1, 'supplier list');
 
 -- IGST: supplier from another state --------------------------------------------
@@ -116,7 +116,7 @@ select pg_temp.check(
   (select (r -> 'rows' -> 0 ->> 'qty')::int = 4
       and (r -> 'rows' -> 0 ->> 'sales_paise')::int = round(10000 * 100.0 / 118)::int
       and (r -> 'rows' -> 0 ->> 'cost_paise')::int = 8000
-   from public.pos_item_profit(current_date, current_date) r),
+   from public.pos_item_profit((now() at time zone 'Asia/Kolkata')::date, (now() at time zone 'Asia/Kolkata')::date) r),
   'item profit: sales without GST vs cost');
 
 select pg_temp.check(
@@ -126,9 +126,9 @@ select pg_temp.check(
       and (r -> 'purchases' ->> 'tax_paise')::int = 8640 + 500 + 100  -- IGST salt 5% + same-state salt 5%
       and (r -> 'purchases' ->> 'igst_paise')::int = 500
       and jsonb_array_length(r -> 'purchases_by_rate') = 3
-   from public.pos_gst_report(current_date, current_date) r),
+   from public.pos_gst_report((now() at time zone 'Asia/Kolkata')::date, (now() at time zone 'Asia/Kolkata')::date) r),
   'GST report: counter by rate, HSN, purchase GST');
-select pg_temp.check(pg_temp.fails($$select public.pos_gst_report(current_date, current_date - 1)$$), 'bad period refused');
+select pg_temp.check(pg_temp.fails($$select public.pos_gst_report((now() at time zone 'Asia/Kolkata')::date, (now() at time zone 'Asia/Kolkata')::date - 1)$$), 'bad period refused');
 
 -- website orders: GST % kept from order time, coupon shared over lines, delivery separate ----
 reset role;
@@ -149,19 +149,19 @@ select pg_temp.check(
       and (r -> 'online_by_rate' -> 0 ->> 'taxable_paise')::int = 9000      -- (11800 − 1180 coupon) / 1.18
       and (r -> 'online_by_rate' -> 0 ->> 'tax_paise')::int = 1620
       and (r -> 'online_hsn' -> 0 ->> 'hsn') = '1905'
-   from public.pos_gst_report(current_date, current_date) r),
+   from public.pos_gst_report((now() at time zone 'Asia/Kolkata')::date, (now() at time zone 'Asia/Kolkata')::date) r),
   'website GST uses the order-time rate, after the coupon; delivery shown apart');
 select pg_temp.check(
   (select jsonb_array_length(r -> 'bills') = 1 and jsonb_array_length(r -> 'orders') = 1 and jsonb_array_length(r -> 'purchases') = 3
       and (r -> 'purchases' -> 1 ->> 'igst')::boolean and not (r -> 'purchases' -> 2 ->> 'igst')::boolean
-   from public.pos_gst_registers(current_date, current_date) r),
+   from public.pos_gst_registers((now() at time zone 'Asia/Kolkata')::date, (now() at time zone 'Asia/Kolkata')::date) r),
   'registers list every bill, order and purchase');
 
 -- staff -------------------------------------------------------------------
 set request.jwt.claim.sub = '22222222-2222-2222-2222-222222222222';
 select pg_temp.check(pg_temp.fails($$select public.pos_save_stock_doc(gen_random_uuid(), 'challan_in', '[]')$$), 'staff cannot enter purchases');
-select pg_temp.check(pg_temp.fails($$select public.pos_gst_report(current_date, current_date)$$), 'staff cannot see GST report');
-select pg_temp.check(pg_temp.fails($$select public.pos_item_profit(current_date, current_date)$$), 'staff cannot see profit');
-select pg_temp.check(pg_temp.fails($$select public.pos_gst_registers(current_date, current_date)$$), 'staff cannot see registers');
+select pg_temp.check(pg_temp.fails($$select public.pos_gst_report((now() at time zone 'Asia/Kolkata')::date, (now() at time zone 'Asia/Kolkata')::date)$$), 'staff cannot see GST report');
+select pg_temp.check(pg_temp.fails($$select public.pos_item_profit((now() at time zone 'Asia/Kolkata')::date, (now() at time zone 'Asia/Kolkata')::date)$$), 'staff cannot see profit');
+select pg_temp.check(pg_temp.fails($$select public.pos_gst_registers((now() at time zone 'Asia/Kolkata')::date, (now() at time zone 'Asia/Kolkata')::date)$$), 'staff cannot see registers');
 select pg_temp.check((select count(*) from public.stock_docs) = 0, 'staff cannot read purchase documents');
 reset role;

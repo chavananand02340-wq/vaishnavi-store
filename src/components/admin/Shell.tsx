@@ -24,6 +24,7 @@ const OWNER_NAV: Item[] = [
   { href: "/admin/reports", label: "Reports & GST", icon: "doc", hue: "orders" },
   { href: "/admin/categories", label: "Categories", icon: "tag", hue: "categories" },
   { href: "/admin/coupons", label: "Coupons", icon: "percent", hue: "coupons" },
+  { href: "/admin/points", label: "Reward points", icon: "gift", hue: "coupons" },
   { href: "/admin/banners", label: "Banners", icon: "gift", hue: "banners" },
   { href: "/admin/pincodes", label: "PIN codes", icon: "pin", hue: "pincodes" },
   { href: "/admin/settings", label: "Shop settings", icon: "settings", hue: "settings" },

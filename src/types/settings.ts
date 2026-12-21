@@ -28,6 +28,17 @@ export type PublicSettings = {
   sale_percent: number | null;
   sale_coupon_code: string | null;
   razorpay_enabled?: boolean;
+  /** Reward points (SQL part 38). Missing = not set up yet. */
+  loyalty_enabled?: boolean;
+  loyalty_points_per_100?: number;
+  loyalty_redeem_points?: number;
+  loyalty_redeem_paise?: number;
+  loyalty_min_redeem?: number;
+  loyalty_max_bill_pct?: number;
+  loyalty_expiry_months?: number;
+  loyalty_on_web?: boolean;
+  loyalty_on_counter?: boolean;
+  loyalty_on_credit?: boolean;
   sale_image_path?: string | null;
   sale_link_url?: string | null;
   sale_theme: SaleTheme;

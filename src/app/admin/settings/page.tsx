@@ -9,6 +9,8 @@ import { useAction } from "@/hooks/useAction";
 import { Card, ErrorBox, Field, PageTitle, Spinner, Switch } from "@/components/admin/AdminUI";
 import { Icon } from "@/components/ui/Icon";
 import { SystemCheck } from "@/components/admin/SystemCheck";
+import { RewardList } from "@/components/admin/RewardList";
+import { pointsFor } from "@/lib/points";
 
 function Section({ icon, color, title, children }: { icon: string; color: string; title: string; children: React.ReactNode }) {
   return (
@@ -41,7 +43,7 @@ export default function SettingsPage() {
 
   async function save() {
     if (!f || !data) return;
-    await run("save", async () => updateStoreSettings(settingsFromForm(f, "razorpay_enabled" in data)), {
+    await run("save", async () => updateStoreSettings(settingsFromForm(f, "razorpay_enabled" in data, "loyalty_enabled" in data)), {
       success: "Settings saved",
       refreshStore: true,
       onSuccess: reload,
@@ -123,6 +125,39 @@ export default function SettingsPage() {
             <Field id="email" label="Email (optional)" type="email" value={f.email} onChange={set("email")} />
             <Field id="ig" label="Instagram link" type="url" value={f.instagram_url} onChange={set("instagram_url")} />
             <Field id="maps" label="Google Maps link" type="url" value={f.maps_url} onChange={set("maps_url")} />
+          </Section>
+
+          <Section icon="gift" color="bg-amber-400 text-amber-950" title="Reward points">
+            {"loyalty_enabled" in data ? (
+              <>
+                <Switch checked={f.lp_enabled} onChange={(x) => setF({ ...f, lp_enabled: x })} label="Reward points on" hint="Customers collect points on their mobile number, on the website and at the counter." />
+                <div className="grid grid-cols-2 gap-3">
+                  <Field id="lp-per" label="Points for every ₹100" inputMode="decimal" value={f.lp_per100} onChange={set("lp_per100")} hint={`₹1,000 shopping = ${pointsFor(100000, Number(f.lp_per100) || 0)} points`} />
+                  <Field id="lp-exp" label="Expire after no purchase for (months)" inputMode="numeric" value={f.lp_expiry} onChange={set("lp_expiry")} hint="0 = never" />
+                  <Field id="lp-steps" label="Use points in steps of" inputMode="numeric" value={f.lp_redeem_points} onChange={set("lp_redeem_points")} />
+                  <Field id="lp-worth" label="Each step is worth ₹" inputMode="decimal" value={f.lp_redeem_rupees} onChange={set("lp_redeem_rupees")} />
+                  <Field id="lp-min" label="Use from (points)" inputMode="numeric" value={f.lp_min} onChange={set("lp_min")} />
+                  <Field id="lp-pct" label="Points pay at most (% of bill)" inputMode="numeric" value={f.lp_max_pct} onChange={set("lp_max_pct")} />
+                </div>
+                {(() => {
+                  const per = Number(f.lp_per100) || 0;
+                  const steps = Number(f.lp_redeem_points) || 0;
+                  const worth = rupeesToPaise(f.lp_redeem_rupees) ?? 0;
+                  const back = per && steps ? ((per / 100) * (worth / 100 / steps) * 100).toFixed(2) : "0";
+                  return (
+                    <p className="rounded-xl bg-amber-50 p-3 text-[14px] text-amber-950 ring-1 ring-amber-200">
+                      Customer spends ₹1,000 → gets <b>{pointsFor(100000, per)} points</b>. {steps || "—"} points = <b>{formatPaise(worth)}</b> off. That gives back about <b>{back}%</b> of what they spend.
+                    </p>
+                  );
+                })()}
+                <Switch checked={f.lp_on_web} onChange={(x) => setF({ ...f, lp_on_web: x })} label="Website orders earn and use points" />
+                <Switch checked={f.lp_on_counter} onChange={(x) => setF({ ...f, lp_on_counter: x })} label="Counter bills earn and use points" />
+                <Switch checked={f.lp_on_credit} onChange={(x) => setF({ ...f, lp_on_credit: x })} label="Udhaar earns points when it is paid back" />
+                <RewardList />
+              </>
+            ) : (
+              <p className="hint">Run SQL part 38 first.</p>
+            )}
           </Section>
 
           <Section icon="mail" color="bg-sky-600 text-white" title="Order emails">

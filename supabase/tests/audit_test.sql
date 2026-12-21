@@ -172,7 +172,7 @@ select public.pos_save_stock_doc(gen_random_uuid(), 'purchase', jsonb_build_arra
 select pg_temp.check((select cost_paise from public.pos_bill_items i join public.pos_bills b on b.id = i.bill_id
   where i.variant_id = :'a' and b.status = 'done' order by i.id desc limit 1) = 800, 'new purchase rate does not change old cost');
 select pg_temp.check(
-  (select (r -> 'totals' ->> 'missing_cost_lines')::int >= 1 from public.pos_item_profit(current_date, current_date) r),
+  (select (r -> 'totals' ->> 'missing_cost_lines')::int >= 1 from public.pos_item_profit((now() at time zone 'Asia/Kolkata')::date, (now() at time zone 'Asia/Kolkata')::date) r),
   'profit report counts sale lines with no purchase rate');
 
 -- 8. reports: website coupon larger than what was delivered never goes negative ---------
@@ -187,9 +187,9 @@ values ('a1000000-0000-0000-0000-000000000001', :'b', 'B', '1', 3333, 1, 3333, f
 set role authenticated;
 set request.jwt.claim.sub = '11111111-1111-1111-1111-111111111111';
 select pg_temp.check(
-  (select bool_and((x ->> 'taxable_paise')::int >= 0 and (x ->> 'tax_paise')::int >= 0) from jsonb_array_elements(public.pos_gst_report(current_date, current_date) -> 'online_by_rate') x),
+  (select bool_and((x ->> 'taxable_paise')::int >= 0 and (x ->> 'tax_paise')::int >= 0) from jsonb_array_elements(public.pos_gst_report((now() at time zone 'Asia/Kolkata')::date, (now() at time zone 'Asia/Kolkata')::date) -> 'online_by_rate') x),
   'coupon bigger than delivered items: taxable and tax never negative');
 select pg_temp.check(
-  (select sum((x ->> 'taxable_paise')::int + (x ->> 'tax_paise')::int) = 0 from jsonb_array_elements(public.pos_gst_report(current_date, current_date) -> 'online_by_rate') x),
+  (select sum((x ->> 'taxable_paise')::int + (x ->> 'tax_paise')::int) = 0 from jsonb_array_elements(public.pos_gst_report((now() at time zone 'Asia/Kolkata')::date, (now() at time zone 'Asia/Kolkata')::date) -> 'online_by_rate') x),
   'delivered ₹33.33 fully covered by the ₹50 coupon: ₹0 value');
 reset role;

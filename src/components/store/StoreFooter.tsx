@@ -57,6 +57,11 @@ export function StoreFooter() {
         <nav aria-label="Policies">
           <p className="mb-2 text-[15px] font-bold text-white">Help & policies</p>
           <ul className="grid grid-cols-2 gap-x-4 gap-y-2 text-[15px] md:grid-cols-1">
+            {s.loyalty_enabled && (
+              <li>
+                <Link href="/points" className="font-semibold text-amber-300 hover:text-white hover:underline">🎁 My reward points</Link>
+              </li>
+            )}
             {LEGAL_LINKS.map((l) => (
               <li key={l.href}>
                 <Link href={l.href} className="hover:text-white hover:underline">{l.label}</Link>
