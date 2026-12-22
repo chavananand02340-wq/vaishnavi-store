@@ -1,6 +1,7 @@
 "use client";
 
 import { supabase } from "@/services/supabase/browser";
+import { lookupPincode } from "@/services/location";
 import { AppError, unwrap } from "@/lib/errors";
 import { istDayStartISO } from "@/lib/time";
 import { isPincode } from "@/lib/validation";
@@ -24,22 +25,41 @@ export const setAcceptingOrders = (on: boolean) => updateStoreSettings({ accepti
 
 // ---------- Delivery PIN codes ----------
 
-export type DeliveryPin = { pincode: string; area_name: string | null; is_active: boolean; fee_override_paise: number | null };
+export type DeliveryPin = { pincode: string; area_name: string | null; city: string | null; state: string | null; is_active: boolean; fee_override_paise: number | null };
 
 export async function listPincodes() {
   const sb = supabase();
   const [p, s] = await Promise.all([
-    sb.from("delivery_pincodes").select("pincode, area_name, is_active, fee_override_paise").order("pincode"),
+    sb.from("delivery_pincodes").select("pincode, area_name, city, state, is_active, fee_override_paise").order("pincode"),
     sb.from("store_settings").select("delivery_fee_paise").eq("id", 1).single(),
   ]);
   return { pins: unwrap(p, "Couldn't load PIN codes.") as DeliveryPin[], baseFee: (s.data?.delivery_fee_paise as number) ?? 3000 };
 }
 
+/** Adds a PIN code; city and state are looked up (India Post) and saved with it. */
 export async function addPincode(pin: string) {
   if (!isPincode(pin)) throw new AppError("invalid", "PIN code must be 6 digits");
-  const { error } = await supabase().from("delivery_pincodes").insert({ pincode: pin, is_active: true });
+  const info = await lookupPincode(pin);
+  const place = info.ok ? { city: info.city?.slice(0, 60) ?? null, state: info.state?.slice(0, 60) ?? null } : {};
+  const { error } = await supabase().from("delivery_pincodes").insert({ pincode: pin, is_active: true, ...place });
   if (error?.code === "23505") throw new AppError("conflict", "That PIN code is already in the list", { cause: error });
   if (error) throw new AppError("unknown", "Couldn't add PIN code", { cause: error });
+  return info.ok ? [info.city, info.state].filter(Boolean).join(", ") : null;
+}
+
+/** Saved PIN codes without city/state: look them up and save (quiet, best effort). */
+export async function fillPincodePlaces(pins: DeliveryPin[]): Promise<number> {
+  let n = 0;
+  for (const p of pins.filter((x) => !x.city || !x.state).slice(0, 30)) {
+    const info = await lookupPincode(p.pincode);
+    if (!info.ok || !info.city || !info.state) continue;
+    const { error } = await supabase()
+      .from("delivery_pincodes")
+      .update({ city: p.city || info.city.slice(0, 60), state: p.state || info.state.slice(0, 60) })
+      .eq("pincode", p.pincode);
+    if (!error) n++;
+  }
+  return n;
 }
 
 export async function updatePincode(pin: string, patch: Partial<Omit<DeliveryPin, "pincode">>) {

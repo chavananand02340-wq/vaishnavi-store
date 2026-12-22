@@ -110,6 +110,9 @@ create table if not exists public.loyalty_rewards (
 alter table public.coupons add column if not exists loyalty boolean not null default false;
 alter table public.loyalty_members add column if not exists session_hash text;
 alter table public.loyalty_members add column if not exists session_expires_at timestamptz;
+-- Two numbers of one customer: the owner merges them; the old number's points go to the kept one.
+alter table public.loyalty_members add column if not exists merged_into uuid references public.loyalty_members (id) on delete restrict;
+create index if not exists loyalty_members_merged_idx on public.loyalty_members (merged_into) where merged_into is not null;
 
 alter table public.loyalty_members enable row level security;
 alter table public.loyalty_ledger enable row level security;
@@ -131,7 +134,7 @@ grant select on public.loyalty_rewards to anon, authenticated;
 grant insert, update, delete on public.loyalty_rewards to authenticated;
 -- The owner reads and corrects members (RLS: owner only); codes and tokens never leave the database.
 revoke select, update on public.loyalty_members from authenticated;
-grant select (id, phone, name, email, promo_ok, promo_changed_at, last_activity_at, created_at, updated_at)
+grant select (id, phone, name, email, promo_ok, promo_changed_at, last_activity_at, created_at, updated_at, merged_into)
   on public.loyalty_members to authenticated;
 grant update (name, email, promo_ok, promo_changed_at) on public.loyalty_members to authenticated;
 grant select on public.loyalty_ledger to authenticated;
@@ -157,6 +160,12 @@ returns integer language sql stable security definer set search_path = '' as $$
   from public.store_settings s where s.id = 1
 $$;
 
+-- The account a mobile number belongs to (follows a merge).
+create or replace function private.loyalty_find(p_phone text)
+returns uuid language sql stable security definer set search_path = '' as $$
+  select coalesce(merged_into, id) from public.loyalty_members where phone = p_phone
+$$;
+
 -- Find or make the member for a mobile number; fills name and email when given.
 create or replace function private.loyalty_member(p_phone text, p_name text default null, p_email text default null)
 returns uuid language plpgsql security definer set search_path = '' as $$
@@ -173,7 +182,11 @@ begin
   on conflict (phone) do update
     set name = coalesce(excluded.name, public.loyalty_members.name),
         email = coalesce(excluded.email, public.loyalty_members.email)
-  returning id into v_id;
+  returning coalesce(merged_into, id) into v_id;
+  -- A merged number: fill the kept account's empty name/email.
+  update public.loyalty_members k
+     set name = coalesce(k.name, left(nullif(trim(coalesce(p_name, '')), ''), 80)), email = coalesce(k.email, v_email)
+   where k.id = v_id and k.phone <> p_phone and (k.name is null or k.email is null);
   return v_id;
 end $$;
 
@@ -353,7 +366,7 @@ begin
   if p_secret is null or p_secret <> (select value from private.secrets where name = 'notify') then
     return jsonb_build_object('ok', false, 'code', 'forbidden');
   end if;
-  select * into m from public.loyalty_members where phone = p_phone for update;
+  select * into m from public.loyalty_members where id = private.loyalty_find(p_phone) for update;
   if not found then
     return jsonb_build_object('ok', false, 'code', 'no_member', 'message', 'No points on this number yet.');
   end if;
@@ -466,7 +479,7 @@ declare
   m public.loyalty_members;
   v_session uuid := gen_random_uuid();
 begin
-  select * into m from public.loyalty_members where phone = p_phone;
+  select * into m from public.loyalty_members where id = private.loyalty_find(p_phone);
   if not found or not private.loyalty_check_code(m.id, p_code) then
     return jsonb_build_object('ok', false, 'code', 'bad_code', 'message', 'Wrong or expired code.');
   end if;
@@ -495,7 +508,7 @@ begin
   if not (s.loyalty_enabled and s.loyalty_on_web) then
     return jsonb_build_object('ok', false, 'code', 'off', 'message', 'Points can''t be used on the website right now.');
   end if;
-  select * into m from public.loyalty_members where phone = p_phone for update;
+  select * into m from public.loyalty_members where id = private.loyalty_find(p_phone) for update;
   if not found or not private.loyalty_check_session(m.id, p_session) then
     return jsonb_build_object('ok', false, 'code', 'bad_code', 'message', 'Please enter the email code again.');
   end if;
@@ -561,7 +574,7 @@ begin
   if v_phone is null and p_token is not null then
     select phone into v_phone from public.orders where public_token = p_token;
   end if;
-  select * into m from public.loyalty_members where phone = v_phone for update;
+  select * into m from public.loyalty_members where id = private.loyalty_find(v_phone) for update;
   if not found or m.email is null then return jsonb_build_object('ok', false, 'code', 'no_email'); end if;
   with picked as (
     update public.loyalty_ledger set notified_at = now()
@@ -589,7 +602,7 @@ begin
   if not (select loyalty_enabled from public.store_settings where id = 1) then
     return jsonb_build_object('ok', false, 'code', 'off');
   end if;
-  select * into m from public.loyalty_members where phone = p_phone;
+  select * into m from public.loyalty_members where id = private.loyalty_find(p_phone);
   if not found then return jsonb_build_object('ok', true, 'member', false, 'card', null); end if;
   perform private.loyalty_settle(m.id);
   return jsonb_build_object('ok', true, 'member', true, 'name', m.name,
@@ -614,7 +627,7 @@ begin
   if exists (select 1 from public.pos_bills where idempotency_key = p_key) then
     return jsonb_build_object('ok', false, 'code', 'saved', 'message', 'This bill is already saved.');
   end if;
-  select * into m from public.loyalty_members where phone = p_phone for update;
+  select * into m from public.loyalty_members where id = private.loyalty_find(p_phone) for update;
   if not found then return jsonb_build_object('ok', false, 'code', 'no_member', 'message', 'No points on this number.'); end if;
   if not public.is_owner() then
     if m.email is null then
@@ -683,8 +696,9 @@ begin
     with b as (
       select m.id, m.phone, m.name, m.email, m.promo_ok, m.last_activity_at, private.loyalty_balance(m.id) as points
       from public.loyalty_members m
-      where v_q is null or m.phone like '%' || regexp_replace(v_q, '\D', '', 'g') || '%' and regexp_replace(v_q, '\D', '', 'g') <> ''
+      where m.merged_into is null and (v_q is null or m.phone like '%' || regexp_replace(v_q, '\D', '', 'g') || '%' and regexp_replace(v_q, '\D', '', 'g') <> ''
          or m.name ilike '%' || v_q || '%' or m.email ilike '%' || v_q || '%'
+         or exists (select 1 from public.loyalty_members o where o.merged_into = m.id and v_q ~ '^[0-9 +-]{3,}$' and o.phone like '%' || regexp_replace(v_q, '\D', '', 'g') || '%'))
     )
     select jsonb_build_object(
       'total', (select count(*) from b),
@@ -692,9 +706,9 @@ begin
                         from (select * from b order by points desc, last_activity_at desc
                               offset greatest(coalesce(p_offset, 0), 0) limit least(greatest(coalesce(p_limit, 50), 1), 200)) x), '[]'::jsonb),
       'summary', jsonb_build_object(
-        'members', (select count(*) from public.loyalty_members),
-        'with_email', (select count(*) from public.loyalty_members where email is not null),
-        'promo_ok', (select count(*) from public.loyalty_members where promo_ok),
+        'members', (select count(*) from public.loyalty_members where merged_into is null),
+        'with_email', (select count(*) from public.loyalty_members where merged_into is null and email is not null),
+        'promo_ok', (select count(*) from public.loyalty_members where merged_into is null and promo_ok),
         'points_out', (select coalesce(sum(points), 0) from b where v_q is null),
         'value_out_paise', (select coalesce(sum(points), 0) from b where v_q is null) / s.loyalty_redeem_points * s.loyalty_redeem_paise,
         'earned_30d', (select coalesce(sum(points), 0) from public.loyalty_ledger where kind = 'earn' and at > now() - interval '30 days'),
@@ -708,7 +722,8 @@ returns jsonb language plpgsql stable security definer set search_path = '' as $
 begin
   if not public.is_owner() then raise exception 'Not allowed' using errcode = '42501'; end if;
   return (select jsonb_build_object('id', m.id, 'phone', m.phone, 'name', m.name, 'email', m.email, 'promo_ok', m.promo_ok,
-            'last_activity_at', m.last_activity_at, 'points', private.loyalty_balance(m.id),
+            'last_activity_at', m.last_activity_at, 'points', private.loyalty_balance(m.id), 'merged_into', m.merged_into,
+            'other_phones', coalesce((select jsonb_agg(o.phone order by o.phone) from public.loyalty_members o where o.merged_into = m.id), '[]'::jsonb),
             'history', coalesce((select jsonb_agg(jsonb_build_object('id', l.id, 'at', l.at, 'kind', l.kind, 'points', l.points,
                                    'note', coalesce(l.reward_name, l.note), 'order_id', l.order_id, 'bill_id', l.bill_id,
                                    'lapsed', l.kind = 'redeem' and l.order_id is null and l.bill_id is null and l.hold_until < now())
@@ -740,19 +755,83 @@ begin
   return jsonb_build_object('ok', true, 'points', private.loyalty_balance(p_member));
 end $$;
 
+-- Owner joins two accounts of one customer: all points and history move to p_keep.
+-- The other number keeps working: its future points land on p_keep too.
+create or replace function public.loyalty_merge(p_keep uuid, p_drop uuid)
+returns jsonb language plpgsql volatile security definer set search_path = '' as $$
+declare
+  k public.loyalty_members;
+  d public.loyalty_members;
+  v_moved integer;
+  v_points integer;
+begin
+  if not public.is_owner() then raise exception 'Not allowed' using errcode = '42501'; end if;
+  if p_keep is null or p_drop is null or p_keep = p_drop then
+    return jsonb_build_object('ok', false, 'message', 'Pick two different customers.');
+  end if;
+  -- Lock in a fixed order so two merges at once can't deadlock.
+  perform 1 from public.loyalty_members where id in (p_keep, p_drop) order by id for update;
+  select * into k from public.loyalty_members where id = p_keep;
+  select * into d from public.loyalty_members where id = p_drop;
+  if k.id is null or d.id is null then return jsonb_build_object('ok', false, 'message', 'Customer not found.'); end if;
+  if k.merged_into is not null or d.merged_into is not null then
+    return jsonb_build_object('ok', false, 'message', 'One of these numbers is already joined to another.');
+  end if;
+  v_points := private.loyalty_balance(d.id);
+  update public.loyalty_ledger set member_id = k.id where member_id = d.id;
+  get diagnostics v_moved = row_count;
+  update public.loyalty_members set merged_into = k.id where merged_into = d.id;
+  update public.loyalty_members
+     set name = coalesce(k.name, d.name),
+         email = coalesce(k.email, d.email),
+         promo_ok = case when k.email is null and d.email is not null then d.promo_ok else k.promo_ok end,
+         promo_changed_at = case when k.email is null and d.email is not null then d.promo_changed_at else k.promo_changed_at end,
+         last_activity_at = greatest(k.last_activity_at, d.last_activity_at)
+   where id = k.id;
+  update public.loyalty_members
+     set merged_into = k.id, email = null, promo_ok = false, otp_hash = null, otp_expires_at = null,
+         session_hash = null, session_expires_at = null
+   where id = d.id;
+  insert into public.audit_log (actor, action, entity, entity_id, details)
+  values (auth.uid(), 'loyalty_merge', 'loyalty_members', k.id::text,
+          jsonb_build_object('kept_phone', k.phone, 'joined_phone', d.phone, 'joined_email', d.email, 'points_moved', v_points, 'entries_moved', v_moved));
+  return jsonb_build_object('ok', true, 'points', private.loyalty_balance(k.id), 'moved', v_points);
+end $$;
+
+-- Customers who gave the same email on two or more numbers (owner can join them).
+create or replace function public.loyalty_duplicates()
+returns jsonb language plpgsql stable security definer set search_path = '' as $$
+begin
+  if not public.is_owner() then raise exception 'Not allowed' using errcode = '42501'; end if;
+  return coalesce((
+    select jsonb_agg(g order by g ->> 'email')
+    from (
+      select jsonb_build_object('email', lower(m.email),
+               'members', jsonb_agg(jsonb_build_object('id', m.id, 'phone', m.phone, 'name', m.name,
+                                     'points', private.loyalty_balance(m.id), 'last_activity_at', m.last_activity_at)
+                                   order by m.last_activity_at desc)) as g
+      from public.loyalty_members m
+      where m.merged_into is null and m.email is not null
+      group by lower(m.email)
+      having count(*) > 1
+      limit 100
+    ) x), '[]'::jsonb);
+end $$;
+
 -- Emails of customers who said yes to offers (for the owner's promotion list).
 create or replace function public.loyalty_promo_list()
 returns jsonb language plpgsql stable security definer set search_path = '' as $$
 begin
   if not public.is_owner() then raise exception 'Not allowed' using errcode = '42501'; end if;
   return coalesce((select jsonb_agg(jsonb_build_object('name', name, 'email', email, 'phone', phone, 'since', promo_changed_at) order by name)
-                   from public.loyalty_members where promo_ok and email is not null), '[]'::jsonb);
+                   from public.loyalty_members where merged_into is null and promo_ok and email is not null), '[]'::jsonb);
 end $$;
 
 -- ---------- Permissions -----------------------------------------------------------
 revoke all on function private.loyalty_balance(uuid) from public, anon, authenticated;
 revoke all on function private.loyalty_points_for(bigint) from public, anon, authenticated;
 revoke all on function private.loyalty_member(text, text, text) from public, anon, authenticated;
+revoke all on function private.loyalty_find(text) from public, anon, authenticated;
 revoke all on function private.loyalty_settle(uuid) from public, anon, authenticated;
 revoke all on function private.loyalty_earn(uuid, integer, uuid, uuid, bigint, bigint, text) from public, anon, authenticated;
 revoke all on function private.loyalty_undo(uuid, uuid, bigint, text) from public, anon, authenticated;
@@ -778,6 +857,8 @@ revoke execute on function public.loyalty_members_list(text, integer, integer) f
 revoke execute on function public.loyalty_member_detail(uuid) from public, anon;
 revoke execute on function public.loyalty_adjust(uuid, integer, text) from public, anon;
 revoke execute on function public.loyalty_promo_list() from public, anon;
+revoke execute on function public.loyalty_merge(uuid, uuid) from public, anon;
+revoke execute on function public.loyalty_duplicates() from public, anon;
 
 -- Customer-facing (the code or the server secret protects them).
 grant execute on function public.loyalty_issue_code(text, text) to anon, authenticated;
@@ -795,3 +876,5 @@ grant execute on function public.loyalty_members_list(text, integer, integer) to
 grant execute on function public.loyalty_member_detail(uuid) to authenticated;
 grant execute on function public.loyalty_adjust(uuid, integer, text) to authenticated;
 grant execute on function public.loyalty_promo_list() to authenticated;
+grant execute on function public.loyalty_merge(uuid, uuid) to authenticated;
+grant execute on function public.loyalty_duplicates() to authenticated;

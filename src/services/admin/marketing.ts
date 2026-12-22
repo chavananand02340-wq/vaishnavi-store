@@ -82,7 +82,7 @@ export type Coupon = {
 const COUPON_SELECT = "id, code, description, kind, value, min_order_paise, max_discount_paise, starts_at, ends_at, usage_limit, used_count, per_phone_limit, show_in_checkout, is_active";
 
 export async function listAllCoupons(): Promise<Coupon[]> {
-  return unwrap(await supabase().from("coupons").select(COUPON_SELECT).order("created_at", { ascending: false }), "Couldn't load coupons.") as Coupon[];
+  return unwrap(await supabase().from("coupons").select(COUPON_SELECT).eq("loyalty", false).order("created_at", { ascending: false }), "Couldn't load coupons.") as Coupon[];
 }
 
 export async function createCoupon(f: CouponForm) {
@@ -99,4 +99,27 @@ export async function updateCoupon(id: string, patch: Partial<Coupon>) {
 
 export async function deleteCoupon(id: string) {
   unwrap(await supabase().from("coupons").delete().eq("id", id), "Couldn't delete");
+}
+
+// ---------- Coupons by customer ----------
+export type CouponCustomer = {
+  phone: string;
+  name: string | null;
+  email: string | null;
+  uses: number;
+  discount_paise: number;
+  points_used_paise: number;
+  points: number | null;
+  member_id: string | null;
+  last_at: string | null;
+  codes: { code: string; n: number; paise: number }[];
+};
+export type CouponCustomers = { total: number; summary: { customers: number; uses: number; discount_paise: number; points_paise: number }; rows: CouponCustomer[] };
+
+/** Which mobile / email used which coupon, how often, and points left. `code` = only that coupon. */
+export async function couponCustomers(query: string, code: string | null, offset = 0, limit = 50): Promise<CouponCustomers> {
+  return unwrap(
+    await supabase().rpc("coupon_customers", { p_query: query || null, p_code: code, p_offset: offset, p_limit: limit }),
+    "Couldn't load coupon use.",
+  ) as CouponCustomers;
 }

@@ -1,139 +1,119 @@
 "use client";
 
 import Link from "next/link";
-import { getDashboard, setAcceptingOrders } from "@/services/admin/settings";
-import { exportTodaySales } from "@/services/admin/reports";
+import { homeNumbers } from "@/services/admin/home";
 import { formatPaise } from "@/lib/money";
-import { orderLabel } from "@/config/site";
-import { formatTime, isOpenNow, istHour, istTime } from "@/lib/time";
+import { isOpenNow, istHour } from "@/lib/time";
 import { useAsync } from "@/hooks/useAsync";
-import { useAction } from "@/hooks/useAction";
 import { useTeam } from "@/state/team";
-import { ErrorBox, Spinner, StatusPill, Tile } from "@/components/admin/AdminUI";
+import { ErrorBox, Spinner } from "@/components/admin/AdminUI";
+import { rememberSide } from "@/components/admin/nav";
 import { Icon } from "@/components/ui/Icon";
 
-export default function Dashboard() {
+function Stat({ value, label }: { value: string; label: string }) {
+  return (
+    <div className="min-w-0 rounded-xl bg-white/10 px-3 py-2.5">
+      <p className="truncate font-display text-[22px] font-extrabold leading-tight sm:text-[24px]">{value}</p>
+      <p className="text-[12.5px] font-semibold text-white/75">{label}</p>
+    </div>
+  );
+}
+
+/** Owner home: pick a side. Website on the left, shop software on the right. */
+export default function Home() {
   const { name } = useTeam();
-  const { run, busy } = useAction();
-  const switching = busy === "orders";
-  const exporting = busy === "export";
-
-  function downloadSales() {
-    void run("export", exportTodaySales, {
-      success: (n) => (n === 0 ? "No orders today yet. Empty sheet downloaded." : `Excel downloaded: ${n} order${n === 1 ? "" : "s"}`),
-      failure: "Couldn't make the Excel file. Check internet and try again.",
-    });
-  }
-
-  const { data, error, loading, reload, setData } = useAsync(getDashboard);
-
-  async function toggleOrders() {
-    if (!data) return;
-    const next = !data.settings.accepting_orders;
-    const done = await run("orders", () => setAcceptingOrders(next), {
-      success: next ? "Online orders are on" : "Online orders are paused",
-      failure: "Couldn't change. Try again.",
-      refreshStore: true,
-    });
-    if (done) setData({ ...data, settings: { ...data.settings, accepting_orders: next } });
-  }
+  const { data, error, loading, reload } = useAsync(homeNumbers);
 
   if (loading && !data) return <Spinner />;
   if (error || !data) return <ErrorBox text={error ?? "Couldn't load."} retry={reload} />;
 
-  const s = data.settings;
-  const openNow = isOpenNow(s);
+  const { web, shop } = data;
   const hour = istHour();
   const greet = hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
+  const open = web ? isOpenNow(web.settings) : false;
+  const counterSales = shop?.day?.total_paise ?? 0;
+  const webSales = web?.todaySales ?? 0;
 
   return (
     <div className="space-y-5">
       <div>
-        <p className="text-[15px] text-muted">{greet}{name && !name.includes("@") ? `, ${name}` : ""}</p>
-        <h1 className="font-display text-[28px] font-extrabold leading-tight">Today at the shop</h1>
+        <p className="text-[15px] text-muted">
+          {greet}
+          {name && !name.includes("@") ? `, ${name}` : ""}
+        </p>
+        <h1 className="font-display text-[28px] font-extrabold leading-tight">What do you want to open?</h1>
       </div>
 
-      {/* Orders on/off: the most important switch */}
-      <section className={`flex flex-wrap items-center gap-4 rounded-2xl p-4 ring-1 ${openNow ? "bg-brand-700 text-white ring-brand-800" : "bg-rose-50 text-rose-950 ring-rose-200"}`}>
-        <span className={`flex size-12 items-center justify-center rounded-full ${openNow ? "bg-white/15" : "bg-rose-100"}`}>
-          <Icon name="power" className="size-6" strokeWidth={2.4} />
-        </span>
+      <div className="grid gap-4 md:grid-cols-2">
+        {/* Website */}
+        <section className="flex flex-col rounded-3xl bg-gradient-to-br from-brand-800 to-brand-600 p-5 text-white shadow-[0_18px_40px_-24px_rgba(160,20,20,.8)]">
+          <div className="flex items-center gap-3">
+            <span className="flex size-12 items-center justify-center rounded-2xl bg-white/15">
+              <Icon name="globe" className="size-7" strokeWidth={2.2} />
+            </span>
+            <div className="min-w-0 flex-1">
+              <h2 className="text-[22px] font-extrabold leading-tight">Website</h2>
+              <p className="text-[13.5px] text-white/80">Online orders, products, coupons, points</p>
+            </div>
+            {web && (
+              <span className={`shrink-0 rounded-full px-2.5 py-1 text-[12px] font-extrabold ${open ? "bg-white text-brand-800" : "bg-rose-100 text-rose-800"}`}>
+                {open ? "● Taking orders" : "● Paused"}
+              </span>
+            )}
+          </div>
+          <div className="mt-4 grid grid-cols-3 gap-2">
+            <Stat value={String(web?.active ?? "–")} label="Active orders" />
+            <Stat value={String(web?.todayCount ?? "–")} label="Orders today" />
+            <Stat value={web ? formatPaise(webSales) : "–"} label="Sales today" />
+          </div>
+          <div className="mt-4 grid grid-cols-2 gap-2">
+            <Link href="/staff" onClick={() => rememberSide("web")} className="btn bg-amber-400 text-amber-950 hover:bg-amber-300">
+              <Icon name="bell" /> Live orders
+            </Link>
+            <Link href="/admin/website" onClick={() => rememberSide("web")} className="btn bg-white text-brand-800 hover:bg-brand-50">
+              Open website <Icon name="right" />
+            </Link>
+          </div>
+        </section>
+
+        {/* Shop software */}
+        <section className="flex flex-col rounded-3xl bg-gradient-to-br from-slate-900 to-indigo-800 p-5 text-white shadow-[0_18px_40px_-24px_rgba(30,27,75,.9)]">
+          <div className="flex items-center gap-3">
+            <span className="flex size-12 items-center justify-center rounded-2xl bg-white/15">
+              <Icon name="monitor" className="size-7" strokeWidth={2.2} />
+            </span>
+            <div className="min-w-0 flex-1">
+              <h2 className="text-[22px] font-extrabold leading-tight">Shop software</h2>
+              <p className="text-[13.5px] text-white/80">Counter billing, stock, purchase, udhaar, GST</p>
+            </div>
+          </div>
+          <div className="mt-4 grid grid-cols-3 gap-2">
+            <Stat value={shop?.day ? formatPaise(counterSales) : "–"} label="Counter sales" />
+            <Stat value={String(shop?.day?.bills ?? "–")} label="Bills today" />
+            <Stat value={shop ? formatPaise(shop.duePaise) : "–"} label="Udhaar due" />
+          </div>
+          <div className="mt-4 grid grid-cols-2 gap-2">
+            <Link href="/pos" onClick={() => rememberSide("shop")} className="btn bg-indigo-400 text-indigo-950 hover:bg-indigo-300">
+              <Icon name="rupee" /> New bill
+            </Link>
+            <Link href="/admin/shop" onClick={() => rememberSide("shop")} className="btn bg-white text-indigo-900 hover:bg-indigo-50">
+              Open software <Icon name="right" />
+            </Link>
+          </div>
+        </section>
+      </div>
+
+      <section className="flex flex-wrap items-center gap-x-6 gap-y-2 rounded-2xl bg-white p-4 ring-1 ring-line">
         <div className="min-w-0 flex-1">
-          <p className="text-[18px] font-extrabold">{openNow ? "Taking orders now" : "Not taking orders"}</p>
-          <p className={`text-[14px] ${openNow ? "text-white/80" : "text-rose-800"}`}>
-            {!s.accepting_orders ? "You paused online orders." : `Shop hours ${formatTime(s.open_time)} to ${formatTime(s.close_time)}.`}
-          </p>
+          <p className="text-[13px] font-semibold text-muted">Total sales today</p>
+          <p className="font-display text-[26px] font-extrabold leading-tight">{formatPaise(webSales + counterSales)}</p>
         </div>
-        <button
-          type="button"
-          onClick={toggleOrders}
-          disabled={switching}
-          className={`btn w-full sm:w-auto sm:min-w-36 ${s.accepting_orders ? "bg-white text-rose-700 ring-1 ring-rose-200" : "bg-brand-700 text-white"}`}
-        >
-          {switching ? "Saving…" : s.accepting_orders ? "Pause orders" : "Start orders"}
-        </button>
-      </section>
-
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-        <Tile href="/staff" hue="live" icon="bell" value={String(data.active)} title="Active orders" note="New, packing, on the way" />
-        <Tile href="/admin/orders?range=today" hue="orders" icon="orders" value={String(data.todayCount)} title="Orders today" />
-        <Tile href="/admin/orders?range=today" hue="home" icon="rupee" value={formatPaise(data.todaySales)} title="Sales today" note="Without cancelled" />
-        <Tile href="/admin/products?filter=low" hue="danger" icon="alert" value={String(data.lowStock)} title="Low stock" note={`${s.low_stock_threshold} or fewer left`} />
-      </div>
-
-      {/* One tap: today's sales as an Excel file */}
-      <button
-        type="button"
-        onClick={downloadSales}
-        disabled={exporting}
-        className="flex w-full items-center gap-3 rounded-2xl bg-emerald-600 p-4 text-left text-white ring-1 ring-emerald-700 hover:bg-emerald-700 disabled:opacity-70"
-      >
-        <span className="flex size-11 shrink-0 items-center justify-center rounded-full bg-white/15">
-          <Icon name="download" className="size-6" strokeWidth={2.4} />
-        </span>
-        <span className="min-w-0 flex-1">
-          <span className="block text-[17px] font-extrabold">{exporting ? "Making Excel file…" : "Download today's sales"}</span>
-          <span className="block text-[13px] text-white/80">Excel sheet: summary, every order, items sold</span>
-        </span>
-      </button>
-
-      <section>
-        <h2 className="mb-2 text-[17px] font-bold">Quick actions</h2>
-        <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-          <Tile href="/admin/products/new" hue="products" icon="plus" title="Add product" note="Photo, size, price" />
-          <Tile href="/admin/categories" hue="categories" icon="tag" title="Categories" note="Shelves on the website" />
-          <Tile href="/admin/settings" hue="settings" icon="settings" title="Timing & delivery" note={`₹${s.delivery_fee_paise / 100} fee, ${s.default_eta_minutes} min`} />
-          <Tile href="/admin/pincodes" hue="pincodes" icon="pin" title="PIN codes" note="Where you deliver" />
-          <Tile href="/admin/coupons" hue="coupons" icon="percent" title="Coupons" note="Discount codes" />
-          <Tile href="/admin/banners" hue="banners" icon="gift" title="Banners" note="Top offer + sliding banners" />
-        </div>
-      </section>
-
-      <section className="rounded-2xl bg-white ring-1 ring-line">
-        <div className="flex items-center justify-between px-4 pt-4">
-          <h2 className="text-[17px] font-bold">Latest orders</h2>
-          <Link href="/admin/orders" className="text-[14px] font-bold text-indigo-700">See all</Link>
-        </div>
-        {data.recent.length === 0 ? (
-          <p className="px-4 py-6 text-[15px] text-muted">No orders yet. Share your store link on WhatsApp and Instagram to get the first one.</p>
-        ) : (
-          <ul className="mt-2 divide-y divide-line">
-            {data.recent.map((o) => (
-              <li key={o.id}>
-                <Link href={`/admin/order?id=${o.id}`} className="flex items-center gap-3 px-4 py-3 hover:bg-page">
-                  <span className="min-w-0 flex-1">
-                    <span className="block text-[15px] font-bold">{orderLabel(o.order_no)}, {o.customer_name}</span>
-                    <span className="text-[13px] text-muted">{istTime(o.created_at)}</span>
-                  </span>
-                  <span className="text-right">
-                    <span className="block text-[15px] font-extrabold">{formatPaise(o.total_paise)}</span>
-                    <StatusPill status={o.status} />
-                  </span>
-                </Link>
-              </li>
-            ))}
-          </ul>
-        )}
+        <p className="text-[14px] text-muted">
+          Website <b className="text-brand-700">{formatPaise(webSales)}</b> + Counter <b className="text-indigo-700">{formatPaise(counterSales)}</b>
+        </p>
+        <Link href="/admin/settings" className="btn-plain w-full sm:w-auto">
+          <Icon name="settings" /> Shop settings
+        </Link>
       </section>
     </div>
   );
