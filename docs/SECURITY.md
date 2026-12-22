@@ -15,7 +15,7 @@
 If part 15 is ever run again, run part 37 after it (15 re-grants full column access).
 
 ## Caching (free plan limits)
-- **Pages**: kept 6 hours in Workers KV, with a per-city copy in front (regional cache, Cache API) so most views don't read KV. KV allows 1,000 saves a day on the free plan; the old 15-minute refresh could use that up. Owner changes (products, settings, import, new item, clean-up) refresh at once.
+- **Pages**: kept 7 days in Workers KV, with a per-city copy in front (regional cache, Cache API) so most views don't read KV. KV allows 1,000 saves a day on the free plan; with 700+ product pages, a 6-hour refresh plus crawlers used that up (deploys then failed with "free usage limit"). Stock and price on cards load live, so long-kept pages stay correct. Owner changes (products, settings, import, new item, clean-up, auto put-away) refresh at once.
 - **Stock and price** on cards and the product page come live from the database in the browser (`hooks/useLiveCard`, one request per page), so a kept page never shows wrong stock.
 - **Photos**: `/img/<path>` keeps each photo for a year in Cloudflare's edge cache and the browser; Supabase's free 5 GB/month download allowance is used only the first time a city needs a photo. Set `NEXT_PUBLIC_IMAGE_PROXY=0` to go back to direct Supabase links.
 - **Load spreading**: Cloudflare Workers already run in every Cloudflare city (no single server); a paid load balancer adds nothing with one database.

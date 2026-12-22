@@ -54,7 +54,8 @@ await check("photos cached by Cloudflare (/img)", async () => {
   const r = await get(m[0].replace(/&amp;/g, "&"));
   return ok(r.status === 200 && /image\//.test(r.headers.get("content-type") || "") && /max-age=31536000/.test(r.headers.get("cache-control") || ""), `${r.status} ${r.headers.get("content-type")} ${r.headers.get("cache-control")}`);
 });
-await check("photo route refuses odd paths", async () => { const r = await get("/img/..%2F..%2Fetc%2Fpasswd"); return ok(r.status === 404, `${r.status}`); });
+// Cloudflare itself may refuse it first (400); either way nothing is served.
+await check("photo route refuses odd paths", async () => { const r = await get("/img/..%2F..%2Fetc%2Fpasswd"); return ok(r.status === 404 || r.status === 400, `${r.status}`); });
 await check("live location allowed (Permissions-Policy)", async () => { const r = await get("/checkout"); const pp = r.headers.get("permissions-policy") || ""; return ok(/geolocation=\(self\)/.test(pp), pp); });
 await check("PIN lookup (442001 → Wardha)", async () => { const r = await get("/api/pincode?pin=442001"); const j = await r.json().catch(() => ({})); return ok(j.ok && /wardha/i.test(j.city || "") && /maharashtra/i.test(j.state || ""), `${r.status} ${j.city || "-"}, ${j.state || "-"}`); });
 await check("served by Cloudflare", async () => { const r = await get("/"); return ok((r.headers.get("server") || "").includes("cloudflare"), r.headers.get("server")); });

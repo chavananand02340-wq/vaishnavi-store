@@ -3,7 +3,7 @@ import { publicEnv } from "@/config/env";
 import { LEGAL_LINKS } from "@/config/site";
 import { getSitemapRows } from "@/services/catalog";
 
-export const revalidate = 3600;
+export const revalidate = 86400; // once a day (each refresh is a page-cache save)
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const site = publicEnv.siteUrl;
