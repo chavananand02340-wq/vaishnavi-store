@@ -59,6 +59,9 @@ export default function PosPage() {
   const [regular, setRegular] = useState<string | null>(null);
   const [khata, setKhata] = useState<{ balance: number; limit: number | null } | null>(null);
   const [pts, setPts] = useState<Extract<CounterPoints, { ok: true }> | null>(null);
+  // Bill without a mobile number: ask once, then allow "continue without number".
+  const [askPhone, setAskPhone] = useState<{ print: boolean } | null>(null);
+  const phoneRef = useRef<HTMLInputElement>(null);
 
   // Restore an unfinished bill (refresh / power cut) and printer settings.
   useEffect(() => {
@@ -150,12 +153,14 @@ export default function PosPage() {
   const printBill = (b: BillRow, copy = false) => print(receiptHtml(printFromBill(b, { copy }), printShop(shop), prefs.paper));
   const printDraft = (x: DraftBill, copy = false, cash: number | null = null) => print(receiptHtml(printFromDraft(x, { copy, cashGiven: cash }), printShop(shop), prefs.paper));
 
-  async function save(withPrint: boolean) {
+  async function save(withPrint: boolean, noPhoneOk = false) {
     if (saving) return;
     if (!d.lines.length) {
       toast("Add an item first.", "error");
       return focusSearch();
     }
+    if (!noPhoneOk && !isCredit && !d.phone.trim()) return setAskPhone({ print: withPrint });
+    setAskPhone(null);
     if (discountPaise > br.subtotal) return toast("Discount is more than the bill.", "error");
     if (d.phone && !/^[6-9]\d{9}$/.test(d.phone.replace(/\D/g, "").slice(-10))) return toast("Phone number looks wrong (10 digits).", "error");
     if (isCredit && (!/^[6-9]\d{9}$/.test(phone10) || d.name.trim().length < 2)) return toast("Udhaar needs the customer's name and 10-digit mobile number.", "error");
@@ -414,12 +419,12 @@ export default function PosPage() {
           <aside className="flex w-full shrink-0 flex-col gap-3 md:min-h-0 md:w-[300px] md:overflow-y-auto lg:w-[360px]">
             <div className="space-y-2 rounded-2xl bg-white p-3 ring-1 ring-line">
               <p className="text-[14px] font-bold">
-                Customer <span className="font-normal text-muted">(optional, printed on the bill)</span>
+                Customer <span className="font-normal text-muted">(mobile needed for points)</span>
               </p>
               <div className="grid grid-cols-2 gap-2">
                 <label>
                   <span className="label">Mobile number</span>
-                  <input className="field py-2" type="tel" inputMode="tel" autoComplete="off" value={d.phone} maxLength={14} onChange={(e) => setD({ ...d, phone: e.target.value })} placeholder="10 digits" />
+                  <input ref={phoneRef} className="field py-2" type="tel" inputMode="tel" autoComplete="off" value={d.phone} maxLength={14} onChange={(e) => setD({ ...d, phone: e.target.value })} placeholder="10 digits" />
                 </label>
                 <label>
                   <span className="label">Name</span>
@@ -626,6 +631,26 @@ export default function PosPage() {
           onReprintDraft={(x) => printDraft(x, true)}
           onChanged={() => (void sync.refreshPending(), void sync.sync(), refreshToday())}
         />
+      )}
+      {askPhone && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true" aria-labelledby="ask-phone-title"
+          onKeyDown={(e) => e.key === "Escape" && setAskPhone(null)}>
+          <div className="animate-pop w-full max-w-sm rounded-3xl bg-white p-5 text-center shadow-xl">
+            <span className="mx-auto flex size-14 items-center justify-center rounded-full bg-amber-100 text-amber-700">
+              <Icon name="phone" className="size-7" strokeWidth={2.2} />
+            </span>
+            <h2 id="ask-phone-title" className="mt-3 font-display text-[21px] font-extrabold">Customer&apos;s mobile number?</h2>
+            <p className="mt-1 text-[14.5px] text-muted">With a number the customer gets reward points and you can find this bill later. Without it, no points.</p>
+            <div className="mt-4 grid gap-2">
+              <button type="button" autoFocus className="btn-brand" onClick={() => (setAskPhone(null), setTimeout(() => phoneRef.current?.focus(), 0))}>
+                <Icon name="phone" /> Add mobile number
+              </button>
+              <button type="button" className="btn-plain" onClick={() => void save(askPhone.print, true)}>
+                Continue without number
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

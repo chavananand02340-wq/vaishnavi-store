@@ -83,7 +83,7 @@ export type MembersPage = {
 export async function membersList(query: string, offset = 0, limit = 50): Promise<MembersPage> {
   return unwrap(await supabase().rpc("loyalty_members_list", { p_query: query || null, p_offset: offset, p_limit: limit }), "Couldn't load customers.") as MembersPage;
 }
-export type MemberDetail = MemberRow & { history: (PointsEntry & { id: number; lapsed: boolean; order_id: string | null; bill_id: string | null })[] };
+export type MemberDetail = MemberRow & { other_phones?: string[]; history: (PointsEntry & { id: number; lapsed: boolean; order_id: string | null; bill_id: string | null })[] };
 export async function memberDetail(id: string): Promise<MemberDetail> {
   return unwrap(await supabase().rpc("loyalty_member_detail", { p_member: id }), "Couldn't load the customer.") as MemberDetail;
 }
@@ -111,4 +111,18 @@ export async function saveReward(r: { id?: string; name: string; points: number;
 }
 export async function deleteReward(id: string) {
   unwrap(await supabase().from("loyalty_rewards").delete().eq("id", id), "Couldn't delete the reward.");
+}
+
+/** Owner joins two accounts of one customer: all points and history go to `keep`. */
+export async function mergeMembers(keep: string, drop: string): Promise<{ points: number; moved: number }> {
+  const r = unwrap(await supabase().rpc("loyalty_merge", { p_keep: keep, p_drop: drop }), "Couldn't join the accounts.") as
+    | { ok: true; points: number; moved: number }
+    | { ok: false; message: string };
+  if (!r.ok) throw new Error(r.message);
+  return r;
+}
+export type DuplicateGroup = { email: string; members: { id: string; phone: string; name: string | null; points: number; last_activity_at: string }[] };
+/** Same email given on two or more numbers. */
+export async function duplicateMembers(): Promise<DuplicateGroup[]> {
+  return unwrap(await supabase().rpc("loyalty_duplicates"), "Couldn't check for duplicates.") as DuplicateGroup[];
 }

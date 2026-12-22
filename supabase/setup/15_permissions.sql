@@ -82,4 +82,7 @@ do $$ begin if to_regprocedure('public.pos_add_item(uuid, jsonb)') is not null t
 do $$ begin if to_regprocedure('public.loyalty_open(text, text)') is not null then
   execute 'grant execute on function public.loyalty_issue_code(text, text), public.loyalty_open(text, text), public.loyalty_use_web(text, uuid, integer, uuid, integer), public.loyalty_join(uuid, boolean), public.loyalty_unsubscribe(uuid), public.loyalty_for_notify(text, text, uuid) to anon, authenticated';
   execute 'grant execute on function public.pos_loyalty_info(text), public.pos_loyalty_use(uuid, text, integer, uuid, integer, text), public.pos_loyalty_unuse(uuid), public.pos_loyalty_member(text, text, text, boolean), public.loyalty_members_list(text, integer, integer), public.loyalty_member_detail(uuid), public.loyalty_adjust(uuid, integer, text), public.loyalty_promo_list() to authenticated';
+  if to_regprocedure('public.loyalty_merge(uuid, uuid)') is not null then
+    execute 'grant execute on function public.loyalty_merge(uuid, uuid), public.loyalty_duplicates() to authenticated';
+  end if;
 end if; end $$;

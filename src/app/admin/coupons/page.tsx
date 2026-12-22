@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { createCoupon, deleteCoupon, listAllCoupons, updateCoupon, type Coupon, type CouponForm } from "@/services/admin/marketing";
 import { istDate } from "@/lib/time";
 import { formatPaise, rupeesToPaise } from "@/lib/money";
@@ -8,6 +8,7 @@ import { useAsync } from "@/hooks/useAsync";
 import { useAction } from "@/hooks/useAction";
 import { Card, CardTitle, Empty, ErrorBox, PageTitle, Spinner, Switch } from "@/components/admin/AdminUI";
 import { Icon } from "@/components/ui/Icon";
+import { CouponCustomers } from "@/components/admin/CouponCustomers";
 import { useToast } from "@/components/ui/Toast";
 
 type Form = CouponForm;
@@ -30,7 +31,7 @@ function status(c: Coupon): { text: string; cls: string } {
   return { text: "Live", cls: "bg-emerald-100 text-emerald-800" };
 }
 
-function CouponRow({ c, onChanged }: { c: Coupon; onChanged: () => void }) {
+function CouponRow({ c, onChanged, onUsers }: { c: Coupon; onChanged: () => void; onUsers: () => void }) {
   const toast = useToast();
   const { run, isBusy: busy } = useAction();
   const st = status(c);
@@ -52,8 +53,10 @@ function CouponRow({ c, onChanged }: { c: Coupon; onChanged: () => void }) {
         <span className={`shrink-0 rounded-full px-2.5 py-0.5 text-[12px] font-bold ${st.cls}`}>{st.text}</span>
       </div>
       <p className="mt-2 text-[13px] text-muted">
-        Used {c.used_count}
-        {c.usage_limit ? ` of ${c.usage_limit}` : ""} times
+        <button type="button" onClick={onUsers} className="font-bold text-emerald-700 underline underline-offset-2" disabled={!c.used_count}>
+          Used {c.used_count}
+          {c.usage_limit ? ` of ${c.usage_limit}` : ""} times
+        </button>
         {c.per_phone_limit ? `, ${c.per_phone_limit === 1 ? "once" : `${c.per_phone_limit} times`} per customer` : ""}
         {c.ends_at ? `, ends ${istDate(c.ends_at)}` : ", no end date"}
       </p>
@@ -83,6 +86,12 @@ function CouponRow({ c, onChanged }: { c: Coupon; onChanged: () => void }) {
 export default function CouponsPage() {
   const [f, setF] = useState<Form>(BLANK);
   const [showForm, setShowForm] = useState(false);
+  const [tab, setTab] = useState<"coupons" | "customers">("coupons");
+  const [code, setCode] = useState<string | null>(null);
+  // Points link from elsewhere: /admin/coupons?tab=customers
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get("tab") === "customers") setTab("customers");
+  }, []);
   const { run, isBusy: busy } = useAction();
   const { data, error, loading, reload } = useAsync(listAllCoupons);
 
@@ -116,13 +125,38 @@ export default function CouponsPage() {
         hue="coupons"
         icon="percent"
         action={
-          !showForm && (
+          !showForm && tab === "coupons" && (
             <button type="button" onClick={() => setShowForm(true)} className="btn bg-emerald-600 px-4 text-white">
               <Icon name="plus" className="size-5" strokeWidth={2.6} /> New
             </button>
           )
         }
       />
+
+      <div className="grid grid-cols-2 gap-1 rounded-2xl bg-white p-1 ring-1 ring-line" role="tablist" aria-label="Coupons view">
+        {(
+          [
+            ["coupons", "Coupons", "percent"],
+            ["customers", "By customer", "phone"],
+          ] as const
+        ).map(([k, label, icon]) => (
+          <button
+            key={k}
+            type="button"
+            role="tab"
+            aria-selected={tab === k}
+            onClick={() => setTab(k)}
+            className={`flex items-center justify-center gap-2 rounded-xl py-2.5 text-[15px] font-bold ${tab === k ? "bg-emerald-600 text-white" : "text-muted hover:text-ink"}`}
+          >
+            <Icon name={icon} className="size-[18px]" /> {label}
+          </button>
+        ))}
+      </div>
+
+      {tab === "customers" ? (
+        <CouponCustomers codes={(data ?? []).filter((c) => c.used_count > 0).map((c) => c.code)} code={code} setCode={setCode} />
+      ) : (
+      <>
 
       {showForm && (
         <Card>
@@ -201,8 +235,10 @@ export default function CouponsPage() {
         !showForm && <Empty icon="percent" title="No coupons yet" text="Make one like DIWALI10 for 10% off. Customers apply it at checkout." />
       ) : (
         <ul className="grid gap-3 md:grid-cols-2">
-          {data.map((c) => <CouponRow key={c.id} c={c} onChanged={reload} />)}
+          {data.map((c) => <CouponRow key={c.id} c={c} onChanged={reload} onUsers={() => (setCode(c.code), setTab("customers"))} />)}
         </ul>
+      )}
+      </>
       )}
       <p className="text-[13px] text-muted">Tip: to show a coupon on the big home banner, pick it in Banners → Home offer banner. Ends at 11:59 pm on the last day.</p>
     </div>

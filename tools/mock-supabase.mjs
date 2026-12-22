@@ -399,9 +399,22 @@ const server = http.createServer(async (req, res) => {
       ],
       summary: { members: 3, with_email: 2, promo_ok: 1, points_out: 548, value_out_paise: 12500, earned_30d: 312, used_30d: 100 },
     });
-    if (fn === "loyalty_member_detail") return send(res, 200, { id: json.p_member, phone: "9876543210", name: "Ravi Kumar", email: "ravi.kumar@gmail.com", promo_ok: true, last_activity_at: iso(48), points: 380,
+    if (fn === "loyalty_member_detail") return send(res, 200, { other_phones: ["9765432109"], id: json.p_member, phone: "9876543210", name: "Ravi Kumar", email: "ravi.kumar@gmail.com", promo_ok: true, last_activity_at: iso(48), points: 380,
       history: pointsHistory.map((h, i) => ({ ...h, id: i + 1, lapsed: false, order_id: null, bill_id: null })) });
     if (fn === "loyalty_adjust") return send(res, 200, { ok: true, points: 390 });
+    if (fn === "loyalty_duplicates") return send(res, 200, [{ email: "ravi.kumar@gmail.com", members: [
+      { id: uuid("m1"), phone: "9876543210", name: "Ravi Kumar", points: 380, last_activity_at: iso(48) },
+      { id: uuid("m4"), phone: "9765432109", name: "Ravi K", points: 96, last_activity_at: iso(400) }] }]);
+    if (fn === "loyalty_merge") return send(res, 200, { ok: true, points: 476, moved: 96 });
+    if (fn === "coupon_customers") {
+      const all = [
+        { phone: "9876543210", name: "Ravi Kumar", email: "ravi.kumar@gmail.com", uses: 3, discount_paise: 15000, points_used_paise: 2500, points: 380, member_id: uuid("m1"), last_at: iso(30), codes: [{ code: "DIWALI10", n: 2, paise: 10000 }, { code: "FIRST50", n: 1, paise: 5000 }] },
+        { phone: "9123456780", name: "Sunita Bhoyar", email: null, uses: 1, discount_paise: 5000, points_used_paise: 0, points: 126, member_id: uuid("m2"), last_at: iso(90), codes: [{ code: "DIWALI10", n: 1, paise: 5000 }] },
+        { phone: "9822012345", name: "Amit Wankhede", email: "amitw@yahoo.in", uses: 0, discount_paise: 0, points_used_paise: 0, points: 42, member_id: uuid("m3"), last_at: null, codes: [] },
+      ];
+      const rows = all.filter((r) => (!json.p_code || r.codes.some((c) => c.code === json.p_code)) && (!json.p_query || JSON.stringify(r).toLowerCase().includes(String(json.p_query).toLowerCase())));
+      return send(res, 200, { total: rows.length, summary: { customers: rows.filter((r) => r.uses).length, uses: rows.reduce((n, r) => n + r.uses, 0), discount_paise: rows.reduce((n, r) => n + r.discount_paise, 0), points_paise: 2500 }, rows });
+    }
     if (fn === "loyalty_promo_list") return send(res, 200, [{ name: "Ravi Kumar", email: "ravi.kumar@gmail.com", phone: "9876543210", since: iso(48) }]);
     if (fn === "pos_match_candidates") {
       const codes = new Set(posItems.map((i) => i.c).filter(Boolean));
@@ -443,7 +456,7 @@ const server = http.createServer(async (req, res) => {
       case "categories": rows = cats; break;
       case "products": rows = products.map(({ color, ...p }) => (sel.includes("product_variants") ? p : { id: p.id, category_id: p.category_id, updated_at: iso(1) })); break;
       case "product_variants": rows = variants.map(({ product, ...v }) => v); break;
-      case "delivery_pincodes": rows = [{ pincode: "442001", area_name: "Wardha city", is_active: true, fee_override_paise: null }, { pincode: "442401", area_name: "Durgapur", is_active: false, fee_override_paise: 5000 }]; break;
+      case "delivery_pincodes": rows = [{ pincode: "442001", area_name: "Wardha city", city: "Wardha", state: "Maharashtra", is_active: true, fee_override_paise: null }, { pincode: "442401", area_name: "Durgapur", city: null, state: null, is_active: false, fee_override_paise: 5000 }]; break;
       case "admin_users": rows = role ? [{ user_id: role === "owner" ? "11111111-1111-4111-8111-111111111111" : "22222222-2222-4222-8222-222222222222", role, display_name: role === "owner" ? "Sangita" : "Counter", is_active: true }] : []; break;
       case "orders": rows = role ? orders : []; break;
       case "order_status_history": rows = [
@@ -454,7 +467,7 @@ const server = http.createServer(async (req, res) => {
       case "banners": rows = []; break;
       case "pos_bills": rows = role ? posBills : []; break;
       case "loyalty_rewards": rows = rewards; break;
-      case "coupons": rows = role === "owner" ? coupons : coupons.filter((c) => c.is_active && c.show_in_checkout); break;
+      case "coupons": rows = (role === "owner" ? coupons : coupons.filter((c) => c.is_active && c.show_in_checkout)).map((c) => ({ loyalty: false, ...c })); break;
       default: rows = [];
     }
     rows = filterRows(rows, [...url.searchParams.entries()].filter(([k]) => !(table === "products" && k === "is_active")));

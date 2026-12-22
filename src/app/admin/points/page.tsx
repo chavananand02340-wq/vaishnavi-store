@@ -9,6 +9,7 @@ import { useAction } from "@/hooks/useAction";
 import { formatPaise } from "@/lib/money";
 import { istDate, istTime } from "@/lib/time";
 import { EMAIL_RE } from "@/lib/validation";
+import { DuplicateBanner, JoinNumber } from "@/components/admin/MergeMembers";
 import { adjustPoints, memberDetail, membersList, promoList, updateMember, type MemberRow } from "@/services/points";
 
 const KIND: Record<string, { label: string; cls: string }> = {
@@ -49,6 +50,7 @@ function MemberPanel({ id, onClose, onChanged }: { id: string; onClose: () => vo
               <p className="text-[14px] text-muted">
                 📞 {data.phone} · last purchase {istDate(data.last_activity_at)}
               </p>
+              {!!data.other_phones?.length && <p className="mt-1 text-[13.5px] font-semibold text-emerald-800">Also earns on: {data.other_phones.join(", ")}</p>}
             </Card>
 
             <Card className="space-y-3">
@@ -101,6 +103,8 @@ function MemberPanel({ id, onClose, onChanged }: { id: string; onClose: () => vo
               </button>
             </Card>
 
+            <JoinNumber keep={data} onDone={() => (reload(), onChanged())} />
+
             <Card>
               <p className="mb-2 font-bold">History</p>
               <ul className="divide-y divide-line">
@@ -147,6 +151,11 @@ export default function PointsPage() {
     return () => clearTimeout(t);
   }, [q]);
   const { data, error, loading, reload } = useAsync(() => membersList(query, page * 50, 50), [query, page]);
+  // Links from Coupons → By customer: /admin/points?q=9876543210
+  useEffect(() => {
+    const q0 = new URLSearchParams(window.location.search).get("q");
+    if (q0) setQ(q0);
+  }, []);
 
   function exportPromo() {
     void run("csv", async () => {
@@ -188,6 +197,8 @@ export default function PointsPage() {
           ))}
         </div>
       )}
+
+      <DuplicateBanner onChanged={reload} />
 
       <div className="flex flex-wrap gap-2">
         <input className="field min-w-0 flex-1 basis-full sm:basis-auto" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search mobile, name or email" aria-label="Search customers" />
