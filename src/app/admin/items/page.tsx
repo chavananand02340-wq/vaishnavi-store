@@ -79,6 +79,11 @@ export default function ItemsPage() {
   const [query, setQuery] = useState("");
   const [q, setQ] = useState("");
   const [filter, setFilter] = useState<StockFilter>("all");
+  // Home screen links here with ?filter=low or ?filter=out.
+  useEffect(() => {
+    const f = new URLSearchParams(window.location.search).get("filter");
+    if (f === "low" || f === "out") setFilter(f);
+  }, []);
   const [offset, setOffset] = useState(0);
   const [showImport, setShowImport] = useState(false);
   const [showClean, setShowClean] = useState(false);

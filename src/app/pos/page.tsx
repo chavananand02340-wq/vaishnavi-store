@@ -290,7 +290,12 @@ export default function PosPage() {
   return (
     <div className="flex min-h-dvh flex-col bg-page md:h-dvh">
       {/* Top bar */}
-      <header className="flex flex-wrap items-center gap-x-2 gap-y-2 border-b border-line bg-white px-3 py-2 lg:gap-x-3 lg:px-4">
+      <header className="flex flex-wrap items-center gap-x-2 gap-y-2 border-b border-t-4 border-line border-t-indigo-600 bg-white px-3 py-2 lg:gap-x-3 lg:px-4">
+        {role === "owner" && (
+          <Link href="/admin/shop" className="btn-plain min-h-10 px-2.5" title="Shop software home" aria-label="Shop software home">
+            <Icon name="left" />
+          </Link>
+        )}
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img src="/brand/logo-compact.png" alt="Vaishnavi E-Mart" width={403} height={144} className="h-8 w-auto lg:h-9" />
         <span className="hidden border-l border-line pl-3 font-display text-[18px] font-bold lg:inline">Counter billing</span>
