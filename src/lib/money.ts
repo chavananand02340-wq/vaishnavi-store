@@ -1,14 +1,11 @@
 /** All amounts in the database are integer paise (₹1 = 100 paise). */
 
-const inr = new Intl.NumberFormat("en-IN", {
-  style: "currency",
-  currency: "INR",
-  minimumFractionDigits: 0,
-  maximumFractionDigits: 2,
-});
+const inr = new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", minimumFractionDigits: 0, maximumFractionDigits: 0 });
+const inrPaise = new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 export function formatPaise(paise: number): string {
-  return inr.format(paise / 100);
+  // Whole rupees stay short (₹45); anything with paise shows both digits (₹719.20, not ₹719.2).
+  return (paise % 100 === 0 ? inr : inrPaise).format(paise / 100);
 }
 
 /** "349", "349.50", "₹ 1,200" → paise. Returns null for anything invalid. */
