@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { Card, CardTitle, ErrorBox, PageTitle, Spinner } from "@/components/admin/AdminUI";
 import { Icon } from "@/components/ui/Icon";
+import { QuarterSales } from "@/components/admin/QuarterSales";
 import { useAsync } from "@/hooks/useAsync";
 import { useAction } from "@/hooks/useAction";
 import { buildReportSheets } from "@/lib/gst-report";
@@ -290,6 +291,7 @@ export default function ReportsPage() {
           </Card>
         </>
       )}
+      <QuarterSales />
     </div>
   );
 }

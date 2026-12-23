@@ -402,6 +402,15 @@ const server = http.createServer(async (req, res) => {
     if (fn === "loyalty_member_detail") return send(res, 200, { other_phones: ["9765432109"], id: json.p_member, phone: "9876543210", name: "Ravi Kumar", email: "ravi.kumar@gmail.com", promo_ok: true, last_activity_at: iso(48), points: 380,
       history: pointsHistory.map((h, i) => ({ ...h, id: i + 1, lapsed: false, order_id: null, bill_id: null })) });
     if (fn === "loyalty_adjust") return send(res, 200, { ok: true, points: 390 });
+    if (fn === "backup_status") return send(res, 200, { db_bytes: 38 * 1024 * 1024, limit_bytes: 500 * 1024 * 1024, last_day: null, last_saved_at: null, last_gst: null, days_saved: 0,
+      cleanup_enabled: false, keep_months: 3, oldest_bill: iso(24 * 70), oldest_order: iso(24 * 200), bills: 2140, orders: 318 });
+    if (fn === "drive_key") return send(res, 200, JSON.stringify("f".repeat(64)));
+    if (fn === "drive_new_key") return send(res, 200, JSON.stringify("e".repeat(64)));
+    if (fn === "sales_by_quarter") return send(res, 200, [
+      { quarter: "2026-10-01", source: "counter", bills: 2140, sales_paise: 64250000, tax_paise: 3120000, discount_paise: 120000, cash_paise: 30000000, online_paise: 30000000, credit_paise: 4250000 },
+      { quarter: "2026-10-01", source: "website", bills: 212, sales_paise: 9875000, tax_paise: 410000, discount_paise: 90000, cash_paise: 4000000, online_paise: 5875000, credit_paise: 0 },
+      { quarter: "2026-07-01", source: "counter", bills: 1980, sales_paise: 58900000, tax_paise: 2870000, discount_paise: 100000, cash_paise: 29000000, online_paise: 26000000, credit_paise: 3900000 },
+      { quarter: "2026-07-01", source: "website", bills: 106, sales_paise: 5120000, tax_paise: 210000, discount_paise: 40000, cash_paise: 2000000, online_paise: 3120000, credit_paise: 0 }]);
     if (fn === "loyalty_duplicates") return send(res, 200, [{ email: "ravi.kumar@gmail.com", members: [
       { id: uuid("m1"), phone: "9876543210", name: "Ravi Kumar", points: 380, last_activity_at: iso(48) },
       { id: uuid("m4"), phone: "9765432109", name: "Ravi K", points: 96, last_activity_at: iso(400) }] }]);
