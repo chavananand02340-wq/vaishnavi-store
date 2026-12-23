@@ -1,0 +1,7 @@
+   ▲ Next.js 15.5.31
+   - Local:        http://localhost:3000
+   - Network:      http://10.1.0.26:3000
+
+ ✓ Starting...
+ ✓ Ready in 488ms
+ ⚠ metadataBase property in metadata export is not set for resolving social open graph or twitter images, using "http://localhost:3000". See https://nextjs.org/docs/app/api-reference/functions/generate-metadata#metadatabase
