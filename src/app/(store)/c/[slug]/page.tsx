@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { getCatalog, getCategories } from "@/services/catalog";
+import { getCatalog, getCategories, withProducts } from "@/services/catalog";
 import { StoreHeader } from "@/components/store/StoreHeader";
 import { ProductGrid } from "@/components/store/ProductCard";
 
@@ -19,8 +19,11 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 
 export default async function CategoryPage({ params }: Props) {
   const { slug } = await params;
-  const [categories, catalog] = await Promise.all([getCategories(), getCatalog()]);
-  const cat = categories.find((c) => c.slug === slug);
+  const [allCategories, catalog] = await Promise.all([getCategories(), getCatalog()]);
+  const cat = allCategories.find((c) => c.slug === slug);
+  // Side list: only shelves with products (plus this one, even if empty).
+  const shown = new Set(withProducts(allCategories, catalog).map((c) => c.id));
+  const categories = allCategories.filter((c) => shown.has(c.id) || c.id === cat?.id);
   if (!cat) notFound();
   const products = catalog.filter((p) => p.categoryId === cat.id);
   const thumb = new Map<string, string | null>();

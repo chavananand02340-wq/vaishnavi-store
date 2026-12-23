@@ -22,4 +22,10 @@ describe("paiseToRupeesInput", () => {
 
 describe("formatPaise", () => {
   it("shows rupees with the Indian grouping", () => expect(formatPaise(12000000)).toMatch(/1,20,000/));
+  it("shows whole rupees without paise", () => expect(formatPaise(4500)).toBe("₹45"));
+  it("shows two paise digits when there are paise", () => {
+    expect(formatPaise(71920)).toBe("₹719.20");
+    expect(formatPaise(16875)).toBe("₹168.75");
+    expect(formatPaise(-5)).toBe("-₹0.05");
+  });
 });

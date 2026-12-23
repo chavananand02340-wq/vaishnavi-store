@@ -39,6 +39,12 @@ export const getCategories = cache(async (): Promise<Category[]> => {
   return (data ?? []) as Category[];
 });
 
+/** Categories that have at least one product on the website (empty shelves stay hidden). */
+export function withProducts<C extends { id: string }>(categories: C[], catalog: { categoryId: string }[]): C[] {
+  const has = new Set(catalog.map((p) => p.categoryId));
+  return categories.filter((c) => has.has(c.id));
+}
+
 /** Every sellable product (active, in an active category), in-stock first. */
 export const getCatalog = cache(async (): Promise<CardProduct[]> => {
   const sb = publicSupabase();

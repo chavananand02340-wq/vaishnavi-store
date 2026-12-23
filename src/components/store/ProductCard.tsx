@@ -2,7 +2,7 @@
 
 import { useLiveCard } from "@/hooks/useLiveCard";
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { formatPaise } from "@/lib/money";
 import { Icon } from "@/components/ui/Icon";
 import { useCart } from "@/state/cart";
@@ -68,9 +68,27 @@ export function AddButton({ product, variantId, big = false }: { product: CardPr
 }
 
 export function ProductImage({ src, alt, className = "" }: { src: string | null; alt: string; className?: string }) {
-  return src ? (
-    // eslint-disable-next-line @next/next/no-img-element
-    <img src={src} alt={alt} loading="lazy" decoding="async" className={`size-full object-contain ${className}`} />
+  const [state, setState] = useState<"loading" | "ok" | "broken">("loading");
+  useEffect(() => setState("loading"), [src]);
+  return src && state !== "broken" ? (
+    <span className="relative block size-full">
+      {/* While the photo comes (first view can be slow): a soft shimmer, not an empty white box. */}
+      {state === "loading" && <span className="absolute inset-[12%] animate-pulse rounded-xl bg-page" aria-hidden />}
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img
+        src={src}
+        alt={alt}
+        loading="lazy"
+        decoding="async"
+        ref={(el) => {
+          // Already in the browser cache: onLoad may have fired before React attached it.
+          if (el?.complete && el.naturalWidth > 0 && state === "loading") setState("ok");
+        }}
+        onLoad={() => setState("ok")}
+        onError={() => setState("broken")}
+        className={`relative size-full object-contain ${className}`}
+      />
+    </span>
   ) : (
     <span className="flex size-full items-center justify-center text-brand-200" aria-hidden>
       <Icon name="box" className="size-1/3" strokeWidth={1.4} />

@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { getBanners, getCatalog, getCategories, getSettings } from "@/services/catalog";
+import { getBanners, getCatalog, getCategories, withProducts, getSettings } from "@/services/catalog";
 import { bestDiscount, waLink, imageUrl } from "@/lib/catalog";
 import { StoreHeader } from "@/components/store/StoreHeader";
 import { ProductRow } from "@/components/store/ProductCard";
@@ -35,7 +35,8 @@ function SectionHead({ id, title, href, count, dot, icon = "star" }: { id: strin
 }
 
 export default async function Home() {
-  const [s, categories, catalog, banners] = await Promise.all([getSettings(), getCategories(), getCatalog(), getBanners()]);
+  const [s, allCategories, catalog, banners] = await Promise.all([getSettings(), getCategories(), getCatalog(), getBanners()]);
+  const categories = withProducts(allCategories, catalog);
   const byCat = new Map<string, typeof catalog>();
   for (const p of catalog) byCat.set(p.categoryId, [...(byCat.get(p.categoryId) ?? []), p]);
   const featured = catalog.filter((p) => p.featured).slice(0, 14);
