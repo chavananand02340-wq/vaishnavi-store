@@ -14,6 +14,10 @@
 create index if not exists order_items_variant_idx on public.order_items (variant_id);
 create index if not exists stock_doc_items_variant_idx on public.stock_doc_items (variant_id);
 
+-- When an item last sold. Kept on the item itself because old bills are deleted after a few
+-- months (part 40); filled and kept up to date there.
+alter table public.product_variants add column if not exists last_sold_at timestamptz;
+
 -- Last time each item moved (sale on counter, website order, stock entry).
 create or replace function private.pos_dead_items(p_days integer)
 returns table (variant_id uuid) language sql stable security definer set search_path = '' as $$
@@ -22,6 +26,7 @@ returns table (variant_id uuid) language sql stable security definer set search_
   where v.archived_at is null
     and v.stock_qty <= 0
     and v.created_at < now() - make_interval(days => p_days)
+    and (v.last_sold_at is null or v.last_sold_at < now() - make_interval(days => p_days))
     and not exists (select 1 from public.pos_bill_items bi join public.pos_bills b on b.id = bi.bill_id
                     where bi.variant_id = v.id and b.status = 'done' and b.billed_at >= now() - make_interval(days => p_days))
     and not exists (select 1 from public.order_items oi join public.orders o on o.id = oi.order_id
@@ -158,6 +163,8 @@ begin
     select p.id, p.name
     from public.products p
     where p.created_at < now() - make_interval(days => v_days)
+      and not exists (select 1 from public.product_variants v
+                      where v.product_id = p.id and v.last_sold_at >= now() - make_interval(days => v_days))
       and not exists (select 1 from public.product_variants v
                       join public.pos_bill_items bi on bi.variant_id = v.id
                       join public.pos_bills b on b.id = bi.bill_id

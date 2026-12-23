@@ -62,13 +62,19 @@ language sql stable security definer set search_path = '' as $$
 $$;
 revoke all on function private.online_lines(timestamptz, timestamptz) from public, anon, authenticated;
 
+-- The Drive backup (part 40) runs these two reports with its own key: it sets
+-- app.trusted_report for its own transaction only. Nobody can set it from outside.
+create or replace function private.trusted()
+returns boolean language sql stable set search_path = '' as $$ select coalesce(current_setting('app.trusted_report', true), '') = 'on' $$;
+revoke all on function private.trusted() from public, anon, authenticated;
+
 create or replace function public.pos_gst_report(p_from date, p_to date)
 returns jsonb language plpgsql stable security definer set search_path = '' as $$
 declare
   v_from timestamptz := p_from::timestamp at time zone 'Asia/Kolkata';
   v_to timestamptz := (p_to + 1)::timestamp at time zone 'Asia/Kolkata';
 begin
-  if not public.is_owner() then
+  if not (public.is_owner() or private.trusted()) then
     raise exception 'Not allowed' using errcode = '42501';
   end if;
   if p_from is null or p_to is null or p_to < p_from or p_to - p_from > 400 then
@@ -188,7 +194,7 @@ declare
   v_from timestamptz := p_from::timestamp at time zone 'Asia/Kolkata';
   v_to timestamptz := (p_to + 1)::timestamp at time zone 'Asia/Kolkata';
 begin
-  if not public.is_owner() then
+  if not (public.is_owner() or private.trusted()) then
     raise exception 'Not allowed' using errcode = '42501';
   end if;
   if p_from is null or p_to is null or p_to < p_from or p_to - p_from > 400 then

@@ -10,6 +10,7 @@ import { Card, ErrorBox, Field, PageTitle, Spinner, Switch } from "@/components/
 import { Icon } from "@/components/ui/Icon";
 import { SystemCheck } from "@/components/admin/SystemCheck";
 import { RewardList } from "@/components/admin/RewardList";
+import { BackupCard } from "@/components/admin/BackupCard";
 import { pointsFor } from "@/lib/points";
 
 function Section({ icon, color, title, children }: { icon: string; color: string; title: string; children: React.ReactNode }) {
@@ -171,6 +172,10 @@ export default function SettingsPage() {
               <Field id="gst" label="GSTIN (optional)" value={f.gstin} onChange={set("gstin")} maxLength={20} autoCapitalize="characters" />
             </div>
             <Field id="semail" label="Customer support email" type="email" value={f.support_email} onChange={set("support_email")} maxLength={120} />
+          </Section>
+
+          <Section icon="download" color="bg-emerald-700 text-white" title="Backup & space">
+            <BackupCard />
           </Section>
 
           <SystemCheck />
