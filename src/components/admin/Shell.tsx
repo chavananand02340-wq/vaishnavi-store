@@ -9,6 +9,7 @@ import { alarm } from "@/state/alarm";
 import { HUE, type Hue } from "@/components/admin/AdminUI";
 import { useTeam } from "@/state/team";
 import { autoArchive } from "@/services/pos";
+import { refreshStorefront } from "@/services/admin/auth";
 import { SETTINGS_ITEM, SIDES, isActive, lastSide, rememberSide, sideOf, type NavItem, type Side } from "@/components/admin/nav";
 
 /** Thin bar on every panel page: turn on the alarm, or jump to new orders. */
@@ -88,7 +89,11 @@ export function Shell({ children }: { children: React.ReactNode }) {
   useEffect(() => setMore(false), [path]);
   // Once a day: put away items with no stock and no sale/purchase for a year (quiet, owner only).
   useEffect(() => {
-    if (isOwner) void autoArchive();
+    // Items taken off the website: refresh store pages so they disappear there too.
+    if (isOwner)
+      void autoArchive().then((n) => {
+        if (n > 0) void refreshStorefront();
+      });
   }, [isOwner]);
 
   const badge = (href: string) =>
