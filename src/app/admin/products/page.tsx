@@ -89,9 +89,14 @@ function ProductsInner() {
         hue="products"
         icon="box"
         action={
-          <Link href="/admin/products/new" className="btn bg-teal-600 px-3 text-white">
-            <Icon name="plus" className="size-5" strokeWidth={2.6} /> Add
-          </Link>
+          <span className="flex gap-2">
+            <Link href="/admin/products/join" className="btn-plain px-3" title="Join flavours & shades into one product">
+              <Icon name="copy" className="size-5" /> Join
+            </Link>
+            <Link href="/admin/products/new" className="btn bg-teal-600 px-3 text-white">
+              <Icon name="plus" className="size-5" strokeWidth={2.6} /> Add
+            </Link>
+          </span>
         }
       />
 

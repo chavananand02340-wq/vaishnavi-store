@@ -196,3 +196,60 @@ export async function removeProductPhoto(img: Required<Pick<ProductImage, "id" |
   await removeImages([img.storage_path]);
 }
 
+
+// ---------- Flavours / shades (part 41) ----------
+
+export const OPTION_NAMES = ["Flavour", "Shade", "Colour", "Fragrance", "Type"] as const;
+export type OptionRow = { id: string; value: string; size: string; swatch: string | null };
+
+/** Full label used on bills and orders: "Magic Masala 52g". */
+export const fullLabel = (value: string, size: string) => [value.trim(), size.trim()].filter(Boolean).join(" ").slice(0, 80);
+
+/** Joins separate products into `keep`; the others' links redirect to it. */
+export async function joinProducts(keep: string, join: string[], name: string, option: string, rows: OptionRow[]): Promise<string> {
+  const values = rows.map((r) => ({ variant_id: r.id, value: r.value.trim().slice(0, 40), size: r.size.trim().slice(0, 20), swatch: r.swatch }));
+  const r = unwrap(
+    await supabase().rpc("products_join", { p_keep: keep, p_join: join, p_name: name.trim(), p_option: option, p_values: values }),
+    "Couldn't join the products.",
+  ) as { ok: true; product_id: string } | { ok: false; message: string };
+  if (!r.ok) throw new AppError("invalid", r.message);
+  return r.product_id;
+}
+
+/** Takes one flavour/shade back out into its own product. */
+export async function splitVariant(variantId: string): Promise<string> {
+  const r = unwrap(await supabase().rpc("products_split", { p_variant: variantId }), "Couldn't separate it.") as
+    | { ok: true; product_id: string }
+    | { ok: false; message: string };
+  if (!r.ok) throw new AppError("invalid", r.message);
+  return r.product_id;
+}
+
+/** Option name of a product and the flavour/size/colour of each of its variants. */
+export async function saveOptions(productId: string, optionName: string | null, rows: OptionRow[]) {
+  for (const r of rows) {
+    if (optionName && !r.value.trim()) throw new AppError("invalid", `Give every ${optionName.toLowerCase()} a name`);
+    if (r.value.trim().length > 40) throw new AppError("invalid", `"${r.value}" is too long (40 letters)`);
+    if (!r.size.trim()) throw new AppError("invalid", "Every option needs a pack size (like 52g)");
+    if (r.size.trim().length > 20) throw new AppError("invalid", `Pack size "${r.size}" is too long (20 letters)`);
+    if (r.swatch && !/^#[0-9a-fA-F]{6}$/.test(r.swatch)) throw new AppError("invalid", "Pick the colour again");
+  }
+  const sb = supabase();
+  unwrap(await sb.from("products").update({ option_name: optionName }).eq("id", productId), "Couldn't save");
+  for (const r of rows) {
+    const value = optionName ? r.value.trim() : "";
+    unwrap(
+      await sb
+        .from("product_variants")
+        .update({ option_value: value || null, size_label: r.size.trim(), swatch: optionName ? r.swatch : null, label: fullLabel(value, r.size) })
+        .eq("id", r.id)
+        .eq("product_id", productId),
+      "Couldn't save an option",
+    );
+  }
+}
+
+/** Which flavour/shade a photo shows (null = all). */
+export async function setPhotoVariant(imageId: string, variantId: string | null) {
+  unwrap(await supabase().from("product_images").update({ variant_id: variantId }).eq("id", imageId), "Couldn't save the photo");
+}

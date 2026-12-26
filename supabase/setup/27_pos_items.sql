@@ -207,7 +207,9 @@ begin
         -- counter-only items follow the Trade Soft name.
         update public.products p set name = v_name
           where p.id = v_pid and not p.is_active and p.name is distinct from v_name
-            and not exists (select 1 from public.product_variants x where x.product_id = p.id and x.archived_online);
+            and not exists (select 1 from public.product_variants x where x.product_id = p.id and x.archived_online)
+            -- a product with flavours/shades (part 41) keeps its own name
+            and not exists (select 1 from public.product_variants x where x.product_id = p.id and x.id <> v_vid);
         update public.product_variants set
             price_paise = v_price,
             mrp_paise = v_mrp,

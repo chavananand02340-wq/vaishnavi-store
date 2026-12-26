@@ -9,6 +9,7 @@ import { useCart } from "@/state/cart";
 import { MAX_QTY } from "@/config/site";
 import { useFavourites } from "@/state/device-store";
 import { type CardProduct } from "@/types/catalog";
+import { optionCount, plural } from "@/lib/options";
 
 export function Stepper({ qty, max, onChange, label, big = false }: { qty: number; max: number; onChange: (q: number) => void; label: string; big?: boolean }) {
   const cap = Math.min(MAX_QTY, max);
@@ -49,7 +50,7 @@ export function AddButton({ product, variantId, big = false }: { product: CardPr
       <button
         type="button"
         onClick={() => {
-          add({ variantId: v.id, productId: product.id, name: product.name, label: v.label, price: v.price, image: product.image, max: v.stock });
+          add({ variantId: v.id, productId: product.id, name: product.name, label: v.label, price: v.price, image: v.image ?? product.image, max: v.stock });
           try {
             navigator.vibrate?.(15);
           } catch {
@@ -106,6 +107,9 @@ export function ProductCard({ product: cached, width }: { product: CardProduct; 
   const [variantId, setVariantId] = useState(first.id);
   const v = product.variants.find((x) => x.id === variantId) ?? first;
   const off = v.compare ? Math.round(((v.compare - v.price) / v.compare) * 100) : 0;
+  // Several flavours/shades: the customer picks on the product page (no guessing on the card).
+  const options = optionCount(product);
+  const pickOnPage = options > 1;
 
   return (
     <article className={`relative flex flex-col rounded-[var(--radius-card)] bg-white p-2 ring-1 ring-line transition hover:shadow-[0_10px_24px_-14px_rgba(0,0,0,.35)] ${width ?? ""}`}>
@@ -125,7 +129,21 @@ export function ProductCard({ product: cached, width }: { product: CardProduct; 
           <span className="line-clamp-2 text-[14px] font-semibold leading-[1.3]">{product.name}</span>
           {product.nameLocal && <span className="line-clamp-1 text-[12.5px] leading-tight text-muted">{product.nameLocal}</span>}
         </Link>
-        {product.variants.length > 1 ? (
+        {pickOnPage ? (
+          <p className="mt-1.5 text-[12.5px] font-bold text-brand-700">
+            {options} {plural(product.optionName ?? "option", options)}
+            {product.variants.some((x) => x.swatch) && (
+              <span className="ml-1.5 inline-flex -space-x-1 align-middle" aria-hidden>
+                {product.variants
+                  .filter((x) => x.swatch)
+                  .slice(0, 5)
+                  .map((x) => (
+                    <span key={x.id} className="inline-block size-3.5 rounded-full ring-1 ring-white" style={{ background: x.swatch! }} />
+                  ))}
+              </span>
+            )}
+          </p>
+        ) : product.variants.length > 1 ? (
           <div className="no-scrollbar -mx-1 mt-1.5 flex gap-1 overflow-x-auto px-1">
             {product.variants.map((x) => (
               <button
@@ -147,10 +165,20 @@ export function ProductCard({ product: cached, width }: { product: CardProduct; 
 
         <div className="mt-auto flex items-end justify-between gap-1.5 pt-2">
           <div className="leading-tight">
-            <p className="text-[17px] font-extrabold tracking-tight">{formatPaise(v.price)}</p>
+            {pickOnPage && product.variants.some((x) => x.price !== v.price) && <p className="text-[11.5px] font-semibold text-muted">from</p>}
+            <p className="text-[17px] font-extrabold tracking-tight">{formatPaise(pickOnPage ? Math.min(...product.variants.map((x) => x.price)) : v.price)}</p>
             {v.compare ? <p className="text-[12px] text-muted line-through">{formatPaise(v.compare)}</p> : null}
           </div>
-          <AddButton product={product} variantId={v.id} />
+          {pickOnPage ? (
+            <Link
+              href={`/p/${product.id}`}
+              className="flex h-9 shrink-0 items-center rounded-lg border-[1.5px] border-brand-700 bg-brand-50 px-2.5 text-[14px] font-extrabold text-brand-700 hover:bg-brand-100"
+            >
+              Choose
+            </Link>
+          ) : (
+            <AddButton product={product} variantId={v.id} />
+          )}
         </div>
       </div>
     </article>

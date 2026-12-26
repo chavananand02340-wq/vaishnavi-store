@@ -8,7 +8,7 @@ import type { CardProduct, Product, Variant } from "@/types/catalog";
 
 /** Columns the storefront and panel read for a product. */
 export const PRODUCT_SELECT =
-  "id, name, name_local, description, category_id, is_active, is_featured, product_variants(id, label, price_paise, mrp_paise, sale_price_paise, sale_ends_at, stock_qty, is_active, archived_at, barcode, sort_order), product_images(id, storage_path, sort_order)";
+  "id, name, name_local, description, category_id, is_active, is_featured, option_name, product_variants(id, label, price_paise, mrp_paise, sale_price_paise, sale_ends_at, stock_qty, is_active, archived_at, barcode, sort_order, option_value, size_label, swatch), product_images(id, storage_path, sort_order, variant_id)";
 export const CATEGORY_SELECT = "id, name, slug, sort_order, is_active, image_path";
 
 /** Public URL of a photo in Supabase Storage. */
@@ -44,9 +44,18 @@ export function activeVariants(p: Pick<Product, "product_variants">): Variant[] 
 
 /** Database product → small card for the UI. `null` if nothing is on sale. */
 export function toCard(p: Product): CardProduct | null {
-  const variants = activeVariants(p).map((v) => ({ id: v.id, label: v.label, price: effectivePrice(v), compare: comparePrice(v), stock: v.stock_qty }));
+  const photos = [...(p.product_images ?? [])].sort((a, b) => a.sort_order - b.sort_order);
+  const withOptions = (p.product_variants ?? []).some((v) => v.option_value);
+  const variants = activeVariants(p).map((v) => {
+    const base = { id: v.id, label: v.label, price: effectivePrice(v), compare: comparePrice(v), stock: v.stock_qty };
+    if (!withOptions) return base;
+    const own = photos.find((i) => i.variant_id === v.id);
+    return { ...base, option: v.option_value ?? null, size: v.size_label ?? null, swatch: v.swatch ?? null, image: own ? imageUrl(own.storage_path) : null };
+  });
   if (variants.length === 0) return null;
-  return { id: p.id, name: p.name, nameLocal: p.name_local ?? null, image: mainImage(p), categoryId: p.category_id, featured: p.is_featured, variants };
+  const card: CardProduct = { id: p.id, name: p.name, nameLocal: p.name_local ?? null, image: mainImage(p), categoryId: p.category_id, featured: p.is_featured, variants };
+  if (withOptions) card.optionName = p.option_name ?? "Option";
+  return card;
 }
 
 /** Maps a list and drops products with nothing to sell. */

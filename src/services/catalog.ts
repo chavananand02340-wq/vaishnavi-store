@@ -58,6 +58,16 @@ export const getProduct = cache(async (id: string): Promise<Product | null> => {
   return (data as unknown as Product) ?? null;
 });
 
+/** A product joined into another (part 41): its new id, for old links. */
+export const getProductRedirect = cache(async (id: string): Promise<string | null> => {
+  if (!isUuid(id)) return null;
+  const sb = publicSupabase();
+  if (!sb) return null;
+  const { data, error } = await sb.from("product_redirects").select("new_id").eq("old_id", id).maybeSingle();
+  if (error) logFail("redirect", error);
+  return (data?.new_id as string | undefined) ?? null;
+});
+
 export const getBanners = cache(async (): Promise<Banner[]> => {
   const sb = publicSupabase();
   if (!sb) return [];
