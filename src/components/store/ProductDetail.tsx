@@ -10,14 +10,35 @@ import { AddButton, ProductImage, HeartButton } from "@/components/store/Product
 import { useCart } from "@/state/cart";
 import { FreeDeliveryMeter } from "@/components/store/CartBar";
 import { type CardProduct } from "@/types/catalog";
+import { optionGroups, sizeOf } from "@/lib/options";
 
-export function ProductDetail({ product: cached, images, description }: { product: CardProduct; images: string[]; description: string | null }) {
+export type Photo = { src: string; variantId: string | null };
+
+export function ProductDetail({ product: cached, images, description }: { product: CardProduct; images: Photo[]; description: string | null }) {
   const product = useLiveCard(cached);
   const { settings, count, subtotal } = useCart();
   const first = product.variants.find((v) => v.stock > 0) ?? product.variants[0];
   const [variantId, setVariantId] = useState(first.id);
   const [shown, setShown] = useState(0);
   const v = product.variants.find((x) => x.id === variantId) ?? first;
+  // Flavour / shade row (part 41): sizes below show only the chosen one's packs.
+  const groups = optionGroups(product);
+  const chosen = groups?.values.find((g) => g.variants.some((x) => x.id === v.id));
+  const sizes = chosen ? chosen.variants : product.variants;
+  const pickOption = (value: string) => {
+    const g = groups?.values.find((x) => x.value === value);
+    if (!g) return;
+    // Keep the same pack size if this flavour has it, else its first in stock.
+    const same = g.variants.find((x) => sizeOf(x) === sizeOf(v));
+    setVariantId((same ?? g.variants.find((x) => x.stock > 0) ?? g.variants[0]).id);
+    setShown(0);
+  };
+  // Photos: the chosen flavour's own (this pack first), then the general ones.
+  const mine = new Set((chosen?.variants ?? [v]).map((x) => x.id));
+  const ownFirst = [...images.filter((i) => i.variantId === v.id), ...images.filter((i) => i.variantId && i.variantId !== v.id && mine.has(i.variantId))];
+  const general = images.filter((i) => !i.variantId);
+  const picked = [...ownFirst, ...general].map((i) => i.src);
+  const gallery = picked.length ? picked : images.map((i) => i.src);
   const off = v.compare ? Math.round(((v.compare - v.price) / v.compare) * 100) : 0;
   const bulk = waLink(settings?.whatsapp_number, `Hello, I need a bigger quantity of ${product.name} (${v.label}). What would the price be?`);
 
@@ -26,13 +47,13 @@ export function ProductDetail({ product: cached, images, description }: { produc
       <div className="grid gap-5 md:grid-cols-2">
         <div>
           <div className="relative aspect-[4/3] overflow-hidden rounded-[var(--radius-card)] bg-white ring-1 ring-line md:aspect-square">
-            <ProductImage src={images[shown] ?? null} alt={product.name} className="p-4" />
+            <ProductImage src={gallery[shown] ?? gallery[0] ?? null} alt={chosen ? `${product.name}, ${chosen.value}` : product.name} className="p-4" />
             {off >= 5 && <span className="absolute left-0 top-4 rounded-r-lg bg-kumkum-600 px-2.5 py-1 text-[14px] font-extrabold text-white">{off}% off</span>}
             <HeartButton productId={product.id} name={product.name} className="absolute right-3 top-3 size-10" />
           </div>
-          {images.length > 1 && (
+          {gallery.length > 1 && (
             <div className="no-scrollbar mt-2 flex gap-2 overflow-x-auto">
-              {images.map((src, i) => (
+              {gallery.map((src, i) => (
                 <button
                   key={src}
                   type="button"
@@ -60,18 +81,51 @@ export function ProductDetail({ product: cached, images, description }: { produc
             {v.stock > 0 && v.stock <= 5 && <p className="mt-1 text-[14px] font-bold text-amber-700">Hurry, only {v.stock} left</p>}
           </div>
 
+          {groups && (
+            <fieldset>
+              <legend className="mb-2 text-[15px] font-bold">
+                {groups.name}: <span className="font-semibold text-muted">{chosen?.value}</span>
+              </legend>
+              <div className="flex flex-wrap gap-2">
+                {groups.values.map((g) => {
+                  const on = g === chosen;
+                  return (
+                    <button
+                      key={g.value}
+                      type="button"
+                      onClick={() => pickOption(g.value)}
+                      aria-pressed={on}
+                      className={`flex items-center gap-2 rounded-full border-[1.5px] py-1.5 pl-1.5 pr-3.5 text-[14.5px] font-bold ${on ? "border-brand-700 bg-brand-50 text-brand-800" : "border-line bg-white"} ${g.inStock ? "" : "opacity-55"}`}
+                    >
+                      {g.swatch ? (
+                        <span className="size-6 shrink-0 rounded-full ring-2 ring-white" style={{ background: g.swatch, boxShadow: "0 0 0 1px rgba(0,0,0,.15)" }} aria-hidden />
+                      ) : g.image ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img src={g.image} alt="" loading="lazy" className="size-7 shrink-0 rounded-full bg-white object-contain ring-1 ring-line" />
+                      ) : (
+                        <span className="w-1.5" aria-hidden />
+                      )}
+                      {g.value}
+                      {!g.inStock && <span className="text-[12px] font-semibold text-muted">(out)</span>}
+                    </button>
+                  );
+                })}
+              </div>
+            </fieldset>
+          )}
+
           <fieldset>
             <legend className="mb-2 text-[15px] font-bold">Pack size</legend>
             <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
-              {product.variants.map((x) => (
+              {sizes.map((x) => (
                 <button
                   key={x.id}
                   type="button"
-                  onClick={() => setVariantId(x.id)}
+                  onClick={() => (setVariantId(x.id), setShown(0))}
                   aria-pressed={x.id === v.id}
                   className={`rounded-xl border-[1.5px] px-2 py-2.5 text-left ${x.id === v.id ? "border-brand-700 bg-brand-50" : "border-line bg-white"} ${x.stock <= 0 ? "opacity-55" : ""}`}
                 >
-                  <span className="block text-[15px] font-bold">{x.label}</span>
+                  <span className="block text-[15px] font-bold">{groups ? sizeOf(x) : x.label}</span>
                   <span className="block text-[13px] text-muted">{x.stock <= 0 ? "Out of stock" : formatPaise(x.price)}</span>
                 </button>
               ))}

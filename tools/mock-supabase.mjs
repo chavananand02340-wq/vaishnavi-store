@@ -82,6 +82,31 @@ const products = P.map(([cat, name, sizes, color, featured], i) => {
     product_images: i === 4 ? [] : [{ id: uuid(`i${i}`), storage_path: `products/${id}/main.svg`, sort_order: 0 }],
   };
 });
+// Flavours and shades in one product (part 41), plus separate ones for the Join page.
+function withOptions(seed, cat, name, option, list, featured = false) {
+  const id = uuid(seed);
+  const vars = list.map(([value, size, price, stock, swatch, colour], k) => ({
+    id: uuid(`${seed}v${k}`), label: `${value} ${size}`, option_value: value, size_label: size, swatch: swatch ?? null,
+    price_paise: price * 100, mrp_paise: null, sale_price_paise: null, sale_ends_at: null, stock_qty: stock, is_active: true, sort_order: k, _colour: colour,
+  }));
+  const seen = new Set();
+  const imgs = vars.filter((v) => !seen.has(v.option_value) && seen.add(v.option_value))
+    .map((v, k) => ({ id: uuid(`${seed}i${k}`), storage_path: `products/${id}/c-${v._colour.slice(1)}.svg`, sort_order: k, variant_id: v.id }));
+  vars.forEach((v) => delete v._colour);
+  products.push({ id, name, name_local: null, description: null, search_keywords: null, category_id: uuid(cat), is_active: true, is_featured: featured, color: "#888888", option_name: option, product_variants: vars, product_images: imgs });
+}
+withOptions("pz1", "c4", "Asian 2pm Stix", "Flavour", [
+  ["Lemon Mint", "80g", 60, 5, null, "#7dcea0"], ["Masala Munch", "80g", 60, 3, null, "#e67e22"], ["Masala Munch", "160g", 110, 2, null, "#e67e22"], ["Hot n Spicy", "70g", 60, 0, null, "#c0392b"],
+], true);
+withOptions("pz2", "c7", "Lakme 9to5 Lipstick", "Shade", [
+  ["Red Rush", "3.6g", 499, 4, "#b3122e", "#b3122e"], ["Pink Power", "3.6g", 499, 6, "#e84393", "#e84393"], ["Coral Crush", "3.6g", 499, 2, "#ff7f50", "#ff7f50"],
+]);
+for (const [k, flav, colour] of [["pk1", "Masala Munch", "#e67e22"], ["pk2", "Green Chutney", "#27ae60"], ["pk3", "Chilli Chatka", "#c0392b"]]) {
+  const id = uuid(k);
+  products.push({ id, name: `Kurkure ${flav} Puffs`, name_local: null, description: null, search_keywords: null, category_id: uuid("c4"), is_active: true, is_featured: false, color: colour, option_name: null,
+    product_variants: [{ id: uuid(`${k}v`), label: "90g", price_paise: 2000, mrp_paise: null, sale_price_paise: null, sale_ends_at: null, stock_qty: 9, is_active: true, sort_order: 0 }],
+    product_images: [{ id: uuid(`${k}i`), storage_path: `products/${id}/main.svg`, sort_order: 0 }] });
+}
 const variants = products.flatMap((p) => p.product_variants.map((v) => ({ ...v, product: p })));
 
 const orderItems = (list) => list.map(([pi, vi, qty, na], k) => {
@@ -251,8 +276,9 @@ const server = http.createServer(async (req, res) => {
   if (path.startsWith("/storage/v1/object/public/")) {
     const id = path.split("/")[7];
     const p = products.find((x) => x.id === id);
+    const own = path.match(/c-([0-9a-f]{6})\.svg/);
     res.writeHead(200, { "content-type": "image/svg+xml", "cache-control": "max-age=3600" });
-    return res.end(svgFor(p?.name ?? "Item", p?.color ?? "#1e7a4c"));
+    return res.end(svgFor(p?.name ?? "Item", own ? `#${own[1]}` : p?.color ?? "#1e7a4c"));
   }
 
   // Auth
@@ -467,6 +493,7 @@ const server = http.createServer(async (req, res) => {
       case "banners": rows = []; break;
       case "pos_bills": rows = role ? posBills : []; break;
       case "loyalty_rewards": rows = rewards; break;
+      case "product_redirects": rows = []; break;
       case "coupons": rows = (role === "owner" ? coupons : coupons.filter((c) => c.is_active && c.show_in_checkout)).map((c) => ({ loyalty: false, ...c })); break;
       default: rows = [];
     }

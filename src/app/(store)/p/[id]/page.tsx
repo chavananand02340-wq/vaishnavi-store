@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { notFound } from "next/navigation";
-import { getCategories, getProduct } from "@/services/catalog";
+import { notFound, permanentRedirect } from "next/navigation";
+import { getCategories, getProduct, getProductRedirect } from "@/services/catalog";
 import { toCard, imageUrl } from "@/lib/catalog";
 import { StoreHeader } from "@/components/store/StoreHeader";
 import { ProductDetail } from "@/components/store/ProductDetail";
@@ -29,15 +29,22 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 export default async function ProductPage({ params }: Props) {
   const { id } = await params;
   const [p, categories] = await Promise.all([getProduct(id), getCategories()]);
-  if (!p) notFound();
+  if (!p) {
+    // Joined into another product (flavours/shades): old links and favourites go there.
+    const to = await getProductRedirect(id);
+    if (to && to !== id) permanentRedirect(`/p/${to}`);
+    notFound();
+  }
   const cat = categories.find((c) => c.id === p.category_id);
   const card = toCard(p);
   if (!cat || !card) notFound();
 
+  // Option photos come first only when that option is chosen (ProductDetail); general ones here.
+  // Each photo may belong to one flavour/shade (part 41); ProductDetail shows the chosen one's.
   const images = [...p.product_images]
     .sort((a, b) => a.sort_order - b.sort_order)
-    .map((i) => imageUrl(i.storage_path))
-    .filter((x): x is string => Boolean(x));
+    .map((i) => ({ src: imageUrl(i.storage_path), variantId: i.variant_id ?? null }))
+    .filter((x): x is { src: string; variantId: string | null } => Boolean(x.src));
 
   return (
     <>

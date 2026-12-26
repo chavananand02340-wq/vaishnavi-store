@@ -11,6 +11,7 @@ import {
   getProductForEdit,
   removeProductPhoto,
   setMainPhoto,
+  setPhotoVariant,
   updateProduct,
   updateVariant,
 } from "@/services/admin/catalog";
@@ -22,6 +23,7 @@ import { useAsync } from "@/hooks/useAsync";
 import { useAction } from "@/hooks/useAction";
 import { ProductDetailsForm } from "@/components/admin/ProductDetailsForm";
 import { VariantEditor } from "@/components/admin/VariantEditor";
+import { OptionsCard } from "@/components/admin/OptionsCard";
 import { ImageUploader } from "@/components/admin/ImageUploader";
 import { Card, CardTitle, Empty, ErrorBox, Spinner, Switch } from "@/components/admin/AdminUI";
 import { Icon } from "@/components/ui/Icon";
@@ -116,6 +118,7 @@ function Edit() {
   }
 
   const setMain = (imgId: string) => run("img", () => setMainPhoto(images, imgId), after);
+  const photoFor = (imgId: string, variantId: string | null) => run("img", () => setPhotoVariant(imgId, variantId), { success: "Photo saved", ...after });
   const removeImage = (imgId: string, path: string) => run("img", () => removeProductPhoto({ id: imgId, storage_path: path }), { success: "Photo removed", ...after });
 
   const duplicate = () =>
@@ -161,6 +164,22 @@ function Edit() {
                       <Icon name="trash" className="size-4" />
                     </button>
                   </div>
+                  {p.option_name && (
+                    <select
+                      className="w-full rounded-md border border-line bg-white px-1 py-1 text-[12px]"
+                      value={img.variant_id ?? ""}
+                      disabled={!!busy}
+                      onChange={(e) => photoFor(img.id!, e.target.value || null)}
+                      aria-label="Photo shows"
+                    >
+                      <option value="">All {p.option_name.toLowerCase()}s</option>
+                      {variants.map((v) => (
+                        <option key={v.id} value={v.id}>
+                          {v.label}
+                        </option>
+                      ))}
+                    </select>
+                  )}
                 </div>
               ))}
               <ImageUploader productId={p.id} count={images.length} onDone={() => { void refreshStorefront(); reload(); }} />
@@ -177,6 +196,7 @@ function Edit() {
         </div>
 
         <div className="space-y-3">
+          <OptionsCard product={p} variants={variants} onChanged={reload} />
           <h2 className="text-[17px] font-bold">Sizes, prices and stock</h2>
           {variants.map((v) => (
             <SizeCard key={v.id} v={v} productId={p.id} canDelete={variants.length > 1} onChanged={reload} />

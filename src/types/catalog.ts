@@ -12,9 +12,15 @@ export type Variant = {
   sort_order: number;
   barcode?: string | null;
   archived_at?: string | null;
+  /** Flavour / shade name when the product has options (part 41). */
+  option_value?: string | null;
+  /** Pack size shown in the second row ("52g"); falls back to label. */
+  size_label?: string | null;
+  /** Colour dot for shades, "#rrggbb". */
+  swatch?: string | null;
 };
 
-export type ProductImage = { id?: string; storage_path: string; sort_order: number };
+export type ProductImage = { id?: string; storage_path: string; sort_order: number; variant_id?: string | null };
 
 export type Product = {
   id: string;
@@ -25,6 +31,8 @@ export type Product = {
   category_id: string;
   is_active: boolean;
   is_featured: boolean;
+  /** What the options are called ("Flavour", "Shade"); null = only pack sizes. */
+  option_name?: string | null;
   product_variants: Variant[];
   product_images: ProductImage[];
 };
@@ -39,7 +47,18 @@ export type Category = {
 };
 
 /** Plain, serialisable product for client components (prices already worked out). */
-export type CardVariant = { id: string; label: string; price: number; compare: number | null; stock: number };
+export type CardVariant = {
+  id: string;
+  label: string;
+  price: number;
+  compare: number | null;
+  stock: number;
+  /** Flavour / shade (first row); size (second row); colour dot; photo of this option. */
+  option?: string | null;
+  size?: string | null;
+  swatch?: string | null;
+  image?: string | null;
+};
 export type CardProduct = {
   id: string;
   name: string;
@@ -47,6 +66,8 @@ export type CardProduct = {
   image: string | null;
   categoryId: string;
   featured: boolean;
+  /** "Flavour", "Shade"… when the variants have options. */
+  optionName?: string | null;
   variants: CardVariant[];
 };
 
